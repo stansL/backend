@@ -1,0 +1,177 @@
+import { Op } from 'sequelize';
+import {
+  User, TodoTask, SupportTicket,
+} from '../models/index.js';
+import logger from '../config/logger.js';
+
+// @desc    Get all users
+// @route   GET /api/v1/users
+// @access  Private (Admin)
+export const getUsers = async (req, res) => {
+  try {
+    const {
+      page = 1, limit = 10, search, role,
+    } = req.query;
+    const offset = (page - 1) * limit;
+
+    const whereClause = { isActive: true };
+
+    if (search) {
+      whereClause[Op.or] = [
+        { firstName: { [Op.like]: `%${search}%` } },
+        { lastName: { [Op.like]: `%${search}%` } },
+        { email: { [Op.like]: `%${search}%` } },
+      ];
+    }
+
+    if (role) {
+      whereClause.role = role;
+    }
+
+    const { count, rows: users } = await User.findAndCountAll({
+      where: whereClause,
+      limit: parseInt(limit, 10),
+      offset: parseInt(offset, 10),
+      order: [['createdAt', 'DESC']],
+    });
+
+    res.json({
+      success: true,
+      data: {
+        users,
+        pagination: {
+          page: parseInt(page, 10),
+          limit: parseInt(limit, 10),
+          total: count,
+          pages: Math.ceil(count / limit),
+        },
+      },
+    });
+  } catch (error) {
+    logger.error('Get users error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching users',
+    });
+  }
+};
+
+// @desc    Get user by ID
+// @route   GET /api/v1/users/:id
+// @access  Private
+export const getUserById = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const user = await User.findByPk(id, {
+      include: [
+        {
+          model: TodoTask,
+          as: 'todos',
+          limit: 5,
+          order: [['createdAt', 'DESC']],
+        },
+        {
+          model: SupportTicket,
+          as: 'tickets',
+          limit: 5,
+          order: [['createdAt', 'DESC']],
+        },
+      ],
+    });
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    res.json({
+      success: true,
+      data: user,
+    });
+  } catch (error) {
+    logger.error('Get user by ID error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching user',
+    });
+  }
+};
+
+// @desc    Update user
+// @route   PUT /api/v1/users/:id
+// @access  Private (Admin)
+export const updateUser = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      firstName, lastName, email, role, isActive,
+    } = req.body;
+
+    const user = await User.findByPk(id);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    await user.update({
+      firstName: firstName || user.firstName,
+      lastName: lastName || user.lastName,
+      email: email || user.email,
+      role: role || user.role,
+      isActive: isActive !== undefined ? isActive : user.isActive,
+    });
+
+    logger.info(`User updated: ${user.email} by ${req.user.email}`);
+
+    res.json({
+      success: true,
+      message: 'User updated successfully',
+      data: user,
+    });
+  } catch (error) {
+    logger.error('Update user error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating user',
+    });
+  }
+};
+
+// @desc    Delete user (soft delete)
+// @route   DELETE /api/v1/users/:id
+// @access  Private (Admin)
+export const deleteUser = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const user = await User.findByPk(id);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    await user.update({ isActive: false });
+
+    logger.info(`User deactivated: ${user.email} by ${req.user.email}`);
+
+    res.json({
+      success: true,
+      message: 'User deactivated successfully',
+    });
+  } catch (error) {
+    logger.error('Delete user error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting user',
+    });
+  }
+};

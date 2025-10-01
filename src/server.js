@@ -1,0 +1,218 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import compression from 'compression';
+import rateLimit from 'express-rate-limit';
+import dotenv from 'dotenv';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
+import db from './config/database.js';
+import logger from './config/logger.js';
+import { swaggerUi, specs } from './config/swagger.js';
+import { errorHandler, notFound } from './middleware/errorMiddleware.js';
+import authRoutes from './routes/authRoutes.js';
+import dashboardRoutes from './routes/dashboardRoutes.js';
+import userRoutes from './routes/userRoutes.js';
+import statsRoutes from './routes/statsRoutes.js';
+
+// Load environment variables
+dotenv.config();
+
+const app = express();
+const server = createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: process.env.FRONTEND_URL || 'http://localhost:8087',
+    methods: ['GET', 'POST'],
+  },
+});
+
+// Rate limiting
+const limiter = rateLimit({
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000, // 15 minutes
+  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 100, // limit each IP
+  message: 'Too many requests from this IP, please try again later.',
+});
+
+// Debug middleware to log all requests
+app.use((req, res, next) => {
+  logger.info(`Incoming request: ${req.method} ${req.url}`, {
+    userAgent: req.get('User-Agent'),
+    contentType: req.get('Content-Type'),
+    headers: req.headers,
+  });
+  next();
+});
+
+// Middleware
+app.use(helmet());
+app.use(compression());
+app.use(morgan('combined', { stream: { write: (message) => logger.info(message.trim()) } }));
+app.use(cors({
+  origin: [
+    process.env.FRONTEND_URL || 'http://localhost:8087',
+    'http://localhost:3000', // Allow Swagger UI to make requests
+    'http://127.0.0.1:3000',
+  ],
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+}));
+app.use(limiter);
+app.use(express.json({ 
+  limit: '10mb',
+  verify: (req, res, buf, _encoding) => {
+    try {
+      JSON.parse(buf);
+    } catch (err) {
+      logger.error('JSON parsing error:', err);
+      throw err;
+    }
+  },
+}));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+  res.status(200).json({
+    status: 'OK',
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    environment: process.env.NODE_ENV,
+  });
+});
+
+// API Routes
+const API_PREFIX = process.env.API_PREFIX || '/api/v1';
+
+// Swagger API documentation
+app.use(`${API_PREFIX}/docs`, swaggerUi.serve);
+app.get(`${API_PREFIX}/docs`, swaggerUi.setup(specs, {
+  customCss: '.swagger-ui .topbar { display: none }',
+  customSiteTitle: 'Decasoft API Documentation',
+  customfavIcon: '/favicon.ico',
+  explorer: true,
+  swaggerOptions: {
+    tryItOutEnabled: true,
+    requestInterceptor: (req) => {
+      // Ensure proper CORS headers for requests
+      req.headers['Access-Control-Allow-Origin'] = '*';
+      return req;
+    },
+    docExpansion: 'list',
+    filter: true,
+    showRequestHeaders: true,
+    showCommonExtensions: true,
+    syntaxHighlight: {
+      activate: true,
+      theme: 'arta',
+    },
+  },
+}));
+
+// Base API route - provides API information
+app.get(API_PREFIX, (req, res) => {
+  res.json({
+    success: true,
+    message: 'Decasoft API Server',
+    version: '1.0.0',
+    endpoints: {
+      auth: `${API_PREFIX}/auth`,
+      dashboard: `${API_PREFIX}/dashboard`, 
+      users: `${API_PREFIX}/users`,
+      stats: `${API_PREFIX}/stats`,
+    },
+    documentation: {
+      health: '/health',
+      swagger: `${API_PREFIX}/docs`,
+    },
+    environment: process.env.NODE_ENV || 'development',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Test route for debugging - no auth required
+app.get(`${API_PREFIX}/test`, (req, res) => {
+  res.json({
+    success: true,
+    message: 'Test endpoint working',
+    timestamp: new Date().toISOString(),
+    env: process.env.NODE_ENV,
+  });
+});
+
+app.use(`${API_PREFIX}/auth`, authRoutes);
+app.use(`${API_PREFIX}/dashboard`, dashboardRoutes);
+app.use(`${API_PREFIX}/users`, userRoutes);
+app.use(`${API_PREFIX}/stats`, statsRoutes);
+
+// Socket.IO connection handling
+io.on('connection', (socket) => {
+  logger.info(`User connected: ${socket.id}`);
+
+  socket.on('join-dashboard', (userId) => {
+    socket.join(`user-${userId}`);
+    logger.info(`User ${userId} joined dashboard room`);
+  });
+
+  socket.on('disconnect', () => {
+    logger.info(`User disconnected: ${socket.id}`);
+  });
+});
+
+// Store socket.io instance for use in other modules
+app.set('socketio', io);
+
+// Error handling middleware
+app.use(notFound);
+app.use(errorHandler);
+
+const PORT = process.env.PORT || 3000;
+
+// Database connection and server startup
+const startServer = async () => {
+  try {
+    // Test database connection
+    await db.authenticate();
+    logger.info('Database connection established successfully.');
+
+    // Sync database models
+    await db.sync({ alter: false });
+    logger.info('Database synchronized successfully.');
+
+    // Start server
+    server.listen(PORT, () => {
+      logger.info(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+      logger.info(`API endpoints available at http://localhost:${PORT}${API_PREFIX}`);
+      logger.info(`Health check available at http://localhost:${PORT}/health`);
+    });
+  } catch (error) {
+    logger.error('Unable to start server:', error);
+    process.exit(1);
+  }
+};
+
+// Global error handlers
+process.on('uncaughtException', (error) => {
+  logger.error('Uncaught Exception:', error);
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+  process.exit(1);
+});
+
+// Graceful shutdown
+process.on('SIGTERM', () => {
+  logger.info('SIGTERM received, shutting down gracefully');
+  server.close(() => {
+    logger.info('Process terminated');
+    process.exit(0);
+  });
+});
+
+startServer();
+
+export default app;
