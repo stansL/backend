@@ -5,6 +5,7 @@ import SupportTicket from './SupportTicket.js';
 import TodoTask from './TodoTask.js';
 import TimelineEvent from './TimelineEvent.js';
 import ChartData from './ChartData.js';
+import Beneficiary from './Beneficiary.js';
 
 // Initialize associations
 const initializeAssociations = () => {
@@ -23,6 +24,10 @@ const initializeAssociations = () => {
 
   // TimelineEvent associations
   TimelineEvent.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+
+  // Beneficiary associations
+  User.hasMany(Beneficiary, { foreignKey: 'userId', as: 'beneficiaries' });
+  Beneficiary.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 };
 
 // Initialize associations
@@ -36,6 +41,7 @@ const db = {
   TodoTask,
   TimelineEvent,
   ChartData,
+  Beneficiary,
 };
 
 export default db;
@@ -47,4 +53,5 @@ export {
   TodoTask,
   TimelineEvent,
   ChartData,
+  Beneficiary,
 };

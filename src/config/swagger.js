@@ -257,6 +257,129 @@ const options = {
             },
           },
         },
+        Beneficiary: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Beneficiary ID',
+            },
+            userId: {
+              type: 'integer',
+              description: 'User ID of the beneficiary owner',
+            },
+            fullName: {
+              type: 'string',
+              description: 'Beneficiary full name',
+            },
+            email: {
+              type: 'string',
+              format: 'email',
+              description: 'Beneficiary email address (optional)',
+              nullable: true,
+            },
+            dateOfBirth: {
+              type: 'string',
+              format: 'date',
+              description: 'Beneficiary date of birth (optional)',
+              nullable: true,
+            },
+            age: {
+              type: 'integer',
+              description: 'Calculated age from date of birth',
+              nullable: true,
+            },
+            relationship: {
+              type: 'string',
+              enum: ['spouse', 'child', 'parent', 'sibling', 'other'],
+              description: 'Relationship to the user',
+            },
+            percentage: {
+              type: 'number',
+              format: 'decimal',
+              minimum: 0.01,
+              maximum: 100.00,
+              description: 'Benefit percentage allocation',
+            },
+            createdAt: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Creation timestamp',
+            },
+            updatedAt: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Last update timestamp',
+            },
+          },
+        },
+        CreateBeneficiaryRequest: {
+          type: 'object',
+          required: ['fullName', 'relationship', 'percentage'],
+          properties: {
+            fullName: {
+              type: 'string',
+              minLength: 2,
+              maxLength: 100,
+              description: 'Beneficiary full name',
+            },
+            email: {
+              type: 'string',
+              format: 'email',
+              description: 'Beneficiary email address (optional)',
+            },
+            dateOfBirth: {
+              type: 'string',
+              format: 'date',
+              description: 'Beneficiary date of birth (optional)',
+            },
+            relationship: {
+              type: 'string',
+              enum: ['spouse', 'child', 'parent', 'sibling', 'other'],
+              description: 'Relationship to the user',
+            },
+            percentage: {
+              type: 'number',
+              format: 'decimal',
+              minimum: 0.01,
+              maximum: 100.00,
+              description: 'Benefit percentage allocation',
+            },
+          },
+        },
+        UpdateBeneficiaryRequest: {
+          type: 'object',
+          properties: {
+            fullName: {
+              type: 'string',
+              minLength: 2,
+              maxLength: 100,
+              description: 'Beneficiary full name (optional)',
+            },
+            email: {
+              type: 'string',
+              format: 'email',
+              description: 'Beneficiary email address (optional)',
+            },
+            dateOfBirth: {
+              type: 'string',
+              format: 'date',
+              description: 'Beneficiary date of birth (optional)',
+            },
+            relationship: {
+              type: 'string',
+              enum: ['spouse', 'child', 'parent', 'sibling', 'other'],
+              description: 'Relationship to the user (optional)',
+            },
+            percentage: {
+              type: 'number',
+              format: 'decimal',
+              minimum: 0.01,
+              maximum: 100.00,
+              description: 'Benefit percentage allocation (optional)',
+            },
+          },
+        },
         AuthResponse: {
           type: 'object',
           properties: {

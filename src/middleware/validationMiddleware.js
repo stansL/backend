@@ -139,6 +139,85 @@ export const updateProfileValidation = [
     .withMessage('Department name must be between 2 and 100 characters'),
 ];
 
+// Beneficiary validation rules
+export const beneficiaryValidation = [
+  body('fullName')
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Full name must be between 2 and 100 characters'),
+  body('email')
+    .optional({ checkFalsy: true })
+    .isEmail()
+    .normalizeEmail()
+    .withMessage('Please provide a valid email address'),
+  body('dateOfBirth')
+    .optional({ checkFalsy: true })
+    .isDate()
+    .withMessage('Please provide a valid date of birth')
+    .custom((value) => {
+      if (value && new Date(value) > new Date()) {
+        throw new Error('Date of birth cannot be in the future');
+      }
+      return true;
+    }),
+  body('relationship')
+    .custom((value) => {
+      const validRelationships = ['spouse', 'child', 'parent', 'sibling', 'other'];
+      if (!validRelationships.includes(value.toLowerCase())) {
+        throw new Error('Relationship must be one of: spouse, child, parent, sibling, other');
+      }
+      return true;
+    })
+    .customSanitizer((value) => value.toLowerCase()),
+  body('percentage')
+    .isFloat({ min: 0.01, max: 100.00 })
+    .withMessage('Percentage must be between 0.01 and 100.00'),
+];
+
+export const updateBeneficiaryValidation = [
+  body('fullName')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Full name must be between 2 and 100 characters'),
+  body('email')
+    .optional({ checkFalsy: true })
+    .isEmail()
+    .normalizeEmail()
+    .withMessage('Please provide a valid email address'),
+  body('dateOfBirth')
+    .optional({ checkFalsy: true })
+    .isDate()
+    .withMessage('Please provide a valid date of birth')
+    .custom((value) => {
+      if (value && new Date(value) > new Date()) {
+        throw new Error('Date of birth cannot be in the future');
+      }
+      return true;
+    }),
+  body('relationship')
+    .optional()
+    .isIn(['spouse', 'child', 'parent', 'sibling', 'other'])
+    .withMessage('Relationship must be one of: spouse, child, parent, sibling, other'),
+  body('percentage')
+    .optional()
+    .isFloat({ min: 0.01, max: 100.00 })
+    .withMessage('Percentage must be between 0.01 and 100.00'),
+];
+
+// Parameter validations for beneficiary routes
+export const userIdValidation = [
+  param('userId')
+    .isInt({ min: 1 })
+    .withMessage('User ID must be a positive integer'),
+];
+
+export const beneficiaryIdValidation = [
+  param('id')
+    .isInt({ min: 1 })
+    .withMessage('Beneficiary ID must be a positive integer'),
+];
+
 // Todo validation rules
 export const todoValidation = [
   body('title')

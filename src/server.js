@@ -15,6 +15,7 @@ import authRoutes from './routes/authRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import statsRoutes from './routes/statsRoutes.js';
+import beneficiaryRoutes from './routes/beneficiaryRoutes.js';
 
 // Load environment variables
 dotenv.config();
@@ -146,6 +147,7 @@ app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/dashboard`, dashboardRoutes);
 app.use(`${API_PREFIX}/users`, userRoutes);
 app.use(`${API_PREFIX}/stats`, statsRoutes);
+app.use(`${API_PREFIX}`, beneficiaryRoutes);
 
 // Socket.IO connection handling
 io.on('connection', (socket) => {
