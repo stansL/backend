@@ -71,6 +71,26 @@ const options = {
               type: 'boolean',
               description: 'Whether the user is active',
             },
+            nationalId: {
+              type: 'string',
+              description: 'National ID number (optional)',
+              nullable: true,
+              minLength: 6,
+              maxLength: 20,
+            },
+            phoneNumber: {
+              type: 'string',
+              description: 'Phone number in Kenyan format +254XXXXXXXXX (optional)',
+              nullable: true,
+              pattern: '^\\+254\\d{9}$',
+            },
+            department: {
+              type: 'string',
+              description: 'User department (optional)',
+              nullable: true,
+              minLength: 2,
+              maxLength: 100,
+            },
             createdAt: {
               type: 'string',
               format: 'date-time',
@@ -130,6 +150,110 @@ const options = {
               type: 'string',
               enum: ['admin', 'user', 'manager'],
               description: 'User role (optional, defaults to user)',
+            },
+            nationalId: {
+              type: 'string',
+              description: 'National ID number (optional)',
+              minLength: 6,
+              maxLength: 20,
+            },
+            phoneNumber: {
+              type: 'string',
+              description: 'Phone number in Kenyan format +254XXXXXXXXX (optional)',
+              pattern: '^\\+254\\d{9}$',
+            },
+            department: {
+              type: 'string',
+              description: 'User department (optional)',
+              minLength: 2,
+              maxLength: 100,
+            },
+          },
+        },
+        UpdateUserRequest: {
+          type: 'object',
+          properties: {
+            firstName: {
+              type: 'string',
+              minLength: 2,
+              maxLength: 50,
+              description: 'User first name (optional)',
+            },
+            lastName: {
+              type: 'string',
+              minLength: 2,
+              maxLength: 50,
+              description: 'User last name (optional)',
+            },
+            email: {
+              type: 'string',
+              format: 'email',
+              description: 'User email address (optional)',
+            },
+            role: {
+              type: 'string',
+              enum: ['admin', 'user', 'manager'],
+              description: 'User role (optional)',
+            },
+            nationalId: {
+              type: 'string',
+              description: 'National ID number (optional)',
+              minLength: 6,
+              maxLength: 20,
+            },
+            phoneNumber: {
+              type: 'string',
+              description: 'Phone number in Kenyan format +254XXXXXXXXX (optional)',
+              pattern: '^\\+254\\d{9}$',
+            },
+            department: {
+              type: 'string',
+              description: 'User department (optional)',
+              minLength: 2,
+              maxLength: 100,
+            },
+            isActive: {
+              type: 'boolean',
+              description: 'Whether the user is active (optional)',
+            },
+          },
+        },
+        ProfileUpdateRequest: {
+          type: 'object',
+          properties: {
+            firstName: {
+              type: 'string',
+              minLength: 2,
+              maxLength: 50,
+              description: 'User first name (optional)',
+            },
+            lastName: {
+              type: 'string',
+              minLength: 2,
+              maxLength: 50,
+              description: 'User last name (optional)',
+            },
+            avatar: {
+              type: 'string',
+              format: 'url',
+              description: 'User avatar URL (optional)',
+            },
+            nationalId: {
+              type: 'string',
+              description: 'National ID number (optional)',
+              minLength: 6,
+              maxLength: 20,
+            },
+            phoneNumber: {
+              type: 'string',
+              description: 'Phone number in Kenyan format +254XXXXXXXXX (optional)',
+              pattern: '^\\+254\\d{9}$',
+            },
+            department: {
+              type: 'string',
+              description: 'User department (optional)',
+              minLength: 2,
+              maxLength: 100,
             },
           },
         },

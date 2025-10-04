@@ -11,6 +11,7 @@ import { authenticate } from '../middleware/authMiddleware.js';
 import {
   registerValidation,
   loginValidation,
+  updateProfileValidation,
   handleValidationErrors,
 } from '../middleware/validationMiddleware.js';
 
@@ -138,17 +139,11 @@ router.post('/login', loginValidation, handleValidationErrors, login);
  *     security:
  *       - bearerAuth: []
  *     requestBody:
- *       required: true
+ *       required: false
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             properties:
- *               name:
- *                 type: string
- *               email:
- *                 type: string
- *                 format: email
+ *             $ref: '#/components/schemas/ProfileUpdateRequest'
  *     responses:
  *       200:
  *         description: Profile updated successfully
@@ -241,7 +236,7 @@ router.post('/login', loginValidation, handleValidationErrors, login);
 router.use(authenticate); // All routes below require authentication
 
 router.get('/me', getMe);
-router.put('/profile', updateProfile);
+router.put('/profile', authenticate, updateProfileValidation, handleValidationErrors, updateProfile);
 router.put('/password', changePassword);
 router.post('/logout', logout);
 

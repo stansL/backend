@@ -21,6 +21,9 @@ export const getUsers = async (req, res) => {
         { firstName: { [Op.like]: `%${search}%` } },
         { lastName: { [Op.like]: `%${search}%` } },
         { email: { [Op.like]: `%${search}%` } },
+        { department: { [Op.like]: `%${search}%` } },
+        { nationalId: { [Op.like]: `%${search}%` } },
+        { phoneNumber: { [Op.like]: `%${search}%` } },
       ];
     }
 
@@ -107,7 +110,7 @@ export const updateUser = async (req, res) => {
   try {
     const { id } = req.params;
     const {
-      firstName, lastName, email, role, isActive,
+      firstName, lastName, email, role, isActive, nationalId, phoneNumber, department,
     } = req.body;
 
     const user = await User.findByPk(id);
@@ -125,6 +128,9 @@ export const updateUser = async (req, res) => {
       email: email || user.email,
       role: role || user.role,
       isActive: isActive !== undefined ? isActive : user.isActive,
+      nationalId: nationalId !== undefined ? nationalId : user.nationalId,
+      phoneNumber: phoneNumber !== undefined ? phoneNumber : user.phoneNumber,
+      department: department !== undefined ? department : user.department,
     });
 
     logger.info(`User updated: ${user.email} by ${req.user.email}`);

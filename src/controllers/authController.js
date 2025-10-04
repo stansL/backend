@@ -13,7 +13,7 @@ const generateToken = (id) => jwt.sign({ id }, process.env.JWT_SECRET, {
 export const register = async (req, res) => {
   try {
     const {
-      firstName, lastName, email, password, role,
+      firstName, lastName, email, password, role, nationalId, phoneNumber, department,
     } = req.body;
 
     // Check if user already exists
@@ -33,6 +33,9 @@ export const register = async (req, res) => {
       email,
       password,
       role: role || 'user',
+      nationalId: nationalId || null,
+      phoneNumber: phoneNumber || null,
+      department: department || null,
     });
 
     // Generate token
@@ -158,13 +161,16 @@ export const getMe = async (req, res) => {
 // @access  Private
 export const updateProfile = async (req, res) => {
   try {
-    const { firstName, lastName, avatar } = req.body;
+    const { firstName, lastName, avatar, nationalId, phoneNumber, department } = req.body;
 
     const user = await User.findByPk(req.user.id);
 
     if (firstName) user.firstName = firstName;
     if (lastName) user.lastName = lastName;
     if (avatar) user.avatar = avatar;
+    if (nationalId !== undefined) user.nationalId = nationalId;
+    if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
+    if (department !== undefined) user.department = department;
 
     await user.save();
 

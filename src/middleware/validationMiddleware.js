@@ -39,6 +39,21 @@ export const registerValidation = [
     .optional()
     .isIn(['admin', 'user', 'manager'])
     .withMessage('Role must be admin, user, or manager'),
+  body('nationalId')
+    .optional()
+    .isLength({ min: 6, max: 20 })
+    .withMessage('National ID must be between 6 and 20 digits')
+    .isNumeric()
+    .withMessage('National ID must contain only numbers'),
+  body('phoneNumber')
+    .optional()
+    .matches(/^\+254\d{9}$/)
+    .withMessage('Phone number must be in format +254XXXXXXXXX (Kenyan format)'),
+  body('department')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Department name must be between 2 and 100 characters'),
 ];
 
 export const loginValidation = [
@@ -49,6 +64,79 @@ export const loginValidation = [
   body('password')
     .notEmpty()
     .withMessage('Password is required'),
+];
+
+export const updateUserValidation = [
+  body('firstName')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 50 })
+    .withMessage('First name must be between 2 and 50 characters'),
+  body('lastName')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 50 })
+    .withMessage('Last name must be between 2 and 50 characters'),
+  body('email')
+    .optional()
+    .isEmail()
+    .normalizeEmail()
+    .withMessage('Please provide a valid email'),
+  body('role')
+    .optional()
+    .isIn(['admin', 'user', 'manager'])
+    .withMessage('Role must be admin, user, or manager'),
+  body('nationalId')
+    .optional()
+    .isLength({ min: 6, max: 20 })
+    .withMessage('National ID must be between 6 and 20 digits')
+    .isNumeric()
+    .withMessage('National ID must contain only numbers'),
+  body('phoneNumber')
+    .optional()
+    .matches(/^\+254\d{9}$/)
+    .withMessage('Phone number must be in format +254XXXXXXXXX (Kenyan format)'),
+  body('department')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Department name must be between 2 and 100 characters'),
+  body('isActive')
+    .optional()
+    .isBoolean()
+    .withMessage('isActive must be a boolean value'),
+];
+
+export const updateProfileValidation = [
+  body('firstName')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 50 })
+    .withMessage('First name must be between 2 and 50 characters'),
+  body('lastName')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 50 })
+    .withMessage('Last name must be between 2 and 50 characters'),
+  body('avatar')
+    .optional()
+    .isURL()
+    .withMessage('Avatar must be a valid URL'),
+  body('nationalId')
+    .optional()
+    .isLength({ min: 6, max: 20 })
+    .withMessage('National ID must be between 6 and 20 digits')
+    .isNumeric()
+    .withMessage('National ID must contain only numbers'),
+  body('phoneNumber')
+    .optional()
+    .matches(/^\+254\d{9}$/)
+    .withMessage('Phone number must be in format +254XXXXXXXXX (Kenyan format)'),
+  body('department')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('Department name must be between 2 and 100 characters'),
 ];
 
 // Todo validation rules

@@ -63,6 +63,40 @@ const User = sequelize.define('User', {
     type: DataTypes.DATE,
     allowNull: true,
   },
+  nationalId: {
+    type: DataTypes.STRING(20),
+    allowNull: true,
+    unique: true,
+    validate: {
+      isNumeric: {
+        msg: 'National ID must contain only numbers',
+      },
+      len: {
+        args: [6, 20],
+        msg: 'National ID must be between 6 and 20 digits',
+      },
+    },
+  },
+  phoneNumber: {
+    type: DataTypes.STRING(15),
+    allowNull: true,
+    validate: {
+      is: {
+        args: /^\+254\d{9}$/,
+        msg: 'Phone number must be in format +254XXXXXXXXX (Kenyan format)',
+      },
+    },
+  },
+  department: {
+    type: DataTypes.STRING(100),
+    allowNull: true,
+    validate: {
+      len: {
+        args: [2, 100],
+        msg: 'Department name must be between 2 and 100 characters',
+      },
+    },
+  },
 }, {
   tableName: 'user',
   underscored: true, // Use snake_case for database column names 

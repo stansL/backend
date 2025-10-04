@@ -17,6 +17,7 @@ import {
   idValidation,
   todoValidation,
   paginationValidation,
+  updateUserValidation,
   handleValidationErrors,
 } from '../middleware/validationMiddleware.js';
 
@@ -130,22 +131,11 @@ const router = express.Router();
  *           type: integer
  *         description: User ID
  *     requestBody:
- *       required: true
+ *       required: false
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             properties:
- *               name:
- *                 type: string
- *               email:
- *                 type: string
- *                 format: email
- *               role:
- *                 type: string
- *                 enum: [admin, user, moderator]
- *               isActive:
- *                 type: boolean
+ *             $ref: '#/components/schemas/UpdateUserRequest'
  *     responses:
  *       200:
  *         description: User updated successfully
@@ -387,7 +377,7 @@ router.use(authenticate);
 // User management routes (Admin only)
 router.get('/', authorize('admin'), paginationValidation, handleValidationErrors, getUsers);
 router.get('/:id', idValidation, handleValidationErrors, getUserById);
-router.put('/:id', authorize('admin'), idValidation, handleValidationErrors, updateUser);
+router.put('/:id', authorize('admin'), idValidation, updateUserValidation, handleValidationErrors, updateUser);
 router.delete('/:id', authorize('admin'), idValidation, handleValidationErrors, deleteUser);
 
 // Todo routes (User's own todos)
