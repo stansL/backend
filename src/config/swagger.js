@@ -573,6 +573,326 @@ const options = {
             },
           },
         },
+        PaymentMode: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Payment mode ID',
+            },
+            name: {
+              type: 'string',
+              description: 'Payment mode name',
+              example: 'M-Pesa',
+            },
+            code: {
+              type: 'string',
+              description: 'Payment mode code',
+              example: 'MPESA',
+            },
+            description: {
+              type: 'string',
+              description: 'Payment mode description',
+              example: 'Mobile money payment via M-Pesa',
+            },
+            displayColor: {
+              type: 'string',
+              description: 'Color for UI display',
+              example: '#059669',
+            },
+            iconClass: {
+              type: 'string',
+              description: 'CSS icon class',
+              example: 'pe-7s-phone',
+            },
+            sortOrder: {
+              type: 'integer',
+              description: 'Display order',
+              example: 2,
+            },
+          },
+        },
+        TransactionType: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Transaction type ID',
+            },
+            name: {
+              type: 'string',
+              description: 'Transaction type name',
+              example: 'Share Contribution',
+            },
+            code: {
+              type: 'string',
+              description: 'Transaction type code',
+              example: 'SHARES',
+            },
+            description: {
+              type: 'string',
+              description: 'Transaction type description',
+              example: 'Monthly share contributions',
+            },
+            category: {
+              type: 'string',
+              enum: ['INCOME', 'EXPENSE', 'TRANSFER'],
+              description: 'Transaction category',
+              example: 'INCOME',
+            },
+            affectsBalance: {
+              type: 'boolean',
+              description: 'Whether this transaction affects account balance',
+              example: true,
+            },
+            displayColor: {
+              type: 'string',
+              description: 'Color for UI display',
+              example: '#3b82f6',
+            },
+            iconClass: {
+              type: 'string',
+              description: 'CSS icon class',
+              example: 'pe-7s-graph1',
+            },
+            sortOrder: {
+              type: 'integer',
+              description: 'Display order',
+              example: 1,
+            },
+          },
+        },
+        MemberTransaction: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Transaction ID',
+            },
+            transactionId: {
+              type: 'string',
+              description: 'Unique transaction identifier',
+              example: 'TXN1728042034ABC123',
+            },
+            userId: {
+              type: 'integer',
+              description: 'User ID who made the transaction',
+            },
+            transactionTypeId: {
+              type: 'integer',
+              description: 'Transaction type ID',
+            },
+            paymentModeId: {
+              type: 'integer',
+              description: 'Payment mode ID',
+            },
+            amount: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Transaction amount',
+              example: 5000.00,
+            },
+            referenceNumber: {
+              type: 'string',
+              description: 'External reference number',
+              example: 'REF123456789',
+            },
+            description: {
+              type: 'string',
+              description: 'Transaction description',
+              example: 'Monthly share contribution for October',
+            },
+            transactionDate: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Transaction date',
+            },
+            status: {
+              type: 'string',
+              enum: ['PENDING', 'COMPLETED', 'FAILED', 'CANCELLED'],
+              description: 'Transaction status',
+              example: 'COMPLETED',
+            },
+            balanceBefore: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Account balance before transaction',
+              example: 45000.00,
+            },
+            balanceAfter: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Account balance after transaction',
+              example: 50000.00,
+            },
+            processedBy: {
+              type: 'integer',
+              description: 'ID of user who processed the transaction',
+            },
+            processedAt: {
+              type: 'string',
+              format: 'date-time',
+              description: 'When the transaction was processed',
+            },
+            notes: {
+              type: 'string',
+              description: 'Additional notes',
+            },
+            metadata: {
+              type: 'object',
+              description: 'Additional transaction data',
+            },
+            createdAt: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Creation timestamp',
+            },
+            updatedAt: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Last update timestamp',
+            },
+            user: {
+              $ref: '#/components/schemas/User',
+            },
+            transactionType: {
+              $ref: '#/components/schemas/TransactionType',
+            },
+            paymentMode: {
+              $ref: '#/components/schemas/PaymentMode',
+            },
+          },
+        },
+        CreateTransactionRequest: {
+          type: 'object',
+          required: ['user_id', 'transaction_type_id', 'payment_mode_id', 'amount'],
+          properties: {
+            user_id: {
+              type: 'integer',
+              minimum: 1,
+              description: 'User ID making the transaction',
+            },
+            transaction_type_id: {
+              type: 'integer',
+              minimum: 1,
+              description: 'Transaction type ID',
+            },
+            payment_mode_id: {
+              type: 'integer',
+              minimum: 1,
+              description: 'Payment mode ID',
+            },
+            amount: {
+              type: 'number',
+              format: 'decimal',
+              minimum: 0.01,
+              description: 'Transaction amount',
+              example: 5000.00,
+            },
+            reference_number: {
+              type: 'string',
+              maxLength: 100,
+              description: 'External reference number (optional)',
+            },
+            description: {
+              type: 'string',
+              maxLength: 1000,
+              description: 'Transaction description (optional)',
+            },
+            transaction_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Transaction date (optional, defaults to now)',
+            },
+            notes: {
+              type: 'string',
+              maxLength: 1000,
+              description: 'Additional notes (optional)',
+            },
+            metadata: {
+              type: 'object',
+              description: 'Additional transaction data (optional)',
+            },
+          },
+        },
+        UpdateTransactionRequest: {
+          type: 'object',
+          properties: {
+            transaction_type_id: {
+              type: 'integer',
+              minimum: 1,
+              description: 'Transaction type ID (optional)',
+            },
+            payment_mode_id: {
+              type: 'integer',
+              minimum: 1,
+              description: 'Payment mode ID (optional)',
+            },
+            amount: {
+              type: 'number',
+              format: 'decimal',
+              minimum: 0.01,
+              description: 'Transaction amount (optional)',
+            },
+            reference_number: {
+              type: 'string',
+              maxLength: 100,
+              description: 'External reference number (optional)',
+            },
+            description: {
+              type: 'string',
+              maxLength: 1000,
+              description: 'Transaction description (optional)',
+            },
+            transaction_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Transaction date (optional)',
+            },
+            status: {
+              type: 'string',
+              enum: ['PENDING', 'COMPLETED', 'FAILED', 'CANCELLED'],
+              description: 'Transaction status (optional)',
+            },
+            notes: {
+              type: 'string',
+              maxLength: 1000,
+              description: 'Additional notes (optional)',
+            },
+            metadata: {
+              type: 'object',
+              description: 'Additional transaction data (optional)',
+            },
+          },
+        },
+        TransactionStats: {
+          type: 'object',
+          properties: {
+            total_transactions: {
+              type: 'integer',
+              description: 'Total number of transactions',
+              example: 25,
+            },
+            total_income: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total income amount',
+              example: 125000.00,
+            },
+            total_expense: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total expense amount',
+              example: 15000.00,
+            },
+            net_amount: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Net amount (income - expense)',
+              example: 110000.00,
+            },
+          },
+        },
       },
     },
     security: [

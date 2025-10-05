@@ -6,6 +6,9 @@ import TodoTask from './TodoTask.js';
 import TimelineEvent from './TimelineEvent.js';
 import ChartData from './ChartData.js';
 import Beneficiary from './Beneficiary.js';
+import PaymentMode from './PaymentMode.js';
+import TransactionType from './TransactionType.js';
+import MemberTransaction from './MemberTransaction.js';
 
 // Initialize associations
 const initializeAssociations = () => {
@@ -28,6 +31,17 @@ const initializeAssociations = () => {
   // Beneficiary associations
   User.hasMany(Beneficiary, { foreignKey: 'userId', as: 'beneficiaries' });
   Beneficiary.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+
+  // MemberTransaction associations
+  User.hasMany(MemberTransaction, { foreignKey: 'userId', as: 'transactions' });
+  MemberTransaction.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+  MemberTransaction.belongsTo(User, { foreignKey: 'processedBy', as: 'processor' });
+  
+  TransactionType.hasMany(MemberTransaction, { foreignKey: 'transactionTypeId', as: 'transactions' });
+  MemberTransaction.belongsTo(TransactionType, { foreignKey: 'transactionTypeId', as: 'transactionType' });
+  
+  PaymentMode.hasMany(MemberTransaction, { foreignKey: 'paymentModeId', as: 'transactions' });
+  MemberTransaction.belongsTo(PaymentMode, { foreignKey: 'paymentModeId', as: 'paymentMode' });
 };
 
 // Initialize associations
@@ -42,6 +56,9 @@ const db = {
   TimelineEvent,
   ChartData,
   Beneficiary,
+  PaymentMode,
+  TransactionType,
+  MemberTransaction,
 };
 
 export default db;
@@ -54,4 +71,7 @@ export {
   TimelineEvent,
   ChartData,
   Beneficiary,
+  PaymentMode,
+  TransactionType,
+  MemberTransaction,
 };

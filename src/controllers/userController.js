@@ -122,6 +122,42 @@ export const updateUser = async (req, res) => {
       });
     }
 
+    // Check if email is being changed and if it's already taken by another user
+    if (email && email !== user.email) {
+      const existingUser = await User.findOne({ 
+        where: { 
+          email, 
+          id: { [Op.ne]: id } // Exclude current user
+        } 
+      });
+      
+      if (existingUser) {
+        return res.status(400).json({
+          success: false,
+          message: 'Email address is already in use by another user',
+          errors: [{ path: 'email', message: 'Email address is already in use' }]
+        });
+      }
+    }
+
+    // Check if nationalId is being changed and if it's already taken by another user
+    if (nationalId && nationalId !== user.nationalId) {
+      const existingUser = await User.findOne({ 
+        where: { 
+          nationalId, 
+          id: { [Op.ne]: id } // Exclude current user
+        } 
+      });
+      
+      if (existingUser) {
+        return res.status(400).json({
+          success: false,
+          message: 'National ID is already in use by another user',
+          errors: [{ path: 'nationalId', message: 'National ID is already in use' }]
+        });
+      }
+    }
+
     await user.update({
       firstName: firstName || user.firstName,
       lastName: lastName || user.lastName,
@@ -142,6 +178,39 @@ export const updateUser = async (req, res) => {
     });
   } catch (error) {
     logger.error('Update user error:', error);
+    
+    // Handle Sequelize validation errors
+    if (error.name === 'SequelizeValidationError') {
+      const validationErrors = error.errors.map(err => ({
+        path: err.path,
+        message: err.message
+      }));
+      
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: validationErrors
+      });
+    }
+    
+    // Handle unique constraint errors
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      const field = error.errors[0]?.path;
+      let message = 'This value is already in use';
+      
+      if (field === 'email') {
+        message = 'Email address is already in use';
+      } else if (field === 'nationalId') {
+        message = 'National ID is already in use';
+      }
+      
+      return res.status(400).json({
+        success: false,
+        message,
+        errors: [{ path: field, message }]
+      });
+    }
+    
     res.status(500).json({
       success: false,
       message: 'Error updating user',
