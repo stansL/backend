@@ -9,6 +9,11 @@ import Beneficiary from './Beneficiary.js';
 import PaymentMode from './PaymentMode.js';
 import TransactionType from './TransactionType.js';
 import MemberTransaction from './MemberTransaction.js';
+import KittyConfig from './KittyConfig.js';
+import MemberLoanStatus from './MemberLoanStatus.js';
+import KittyLoan from './KittyLoan.js';
+import LoanRepayment from './LoanRepayment.js';
+import LoanHistory from './LoanHistory.js';
 
 // Initialize associations
 const initializeAssociations = () => {
@@ -42,6 +47,33 @@ const initializeAssociations = () => {
   
   PaymentMode.hasMany(MemberTransaction, { foreignKey: 'paymentModeId', as: 'transactions' });
   MemberTransaction.belongsTo(PaymentMode, { foreignKey: 'paymentModeId', as: 'paymentMode' });
+
+  // Loan Management associations
+  // User <-> MemberLoanStatus (1:1)
+  User.hasOne(MemberLoanStatus, { foreignKey: 'userId', as: 'loanStatus' });
+  MemberLoanStatus.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+  MemberLoanStatus.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater' });
+
+  // KittyConfig associations
+  KittyConfig.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+  KittyConfig.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater' });
+
+  // User <-> KittyLoan (1:Many)
+  User.hasMany(KittyLoan, { foreignKey: 'userId', as: 'loans' });
+  KittyLoan.belongsTo(User, { foreignKey: 'userId', as: 'borrower' });
+  KittyLoan.belongsTo(User, { foreignKey: 'disbursedBy', as: 'disburser' });
+  KittyLoan.belongsTo(User, { foreignKey: 'approvedBy', as: 'approver' });
+
+  // KittyLoan <-> LoanRepayment (1:Many)
+  KittyLoan.hasMany(LoanRepayment, { foreignKey: 'loanId', as: 'repayments' });
+  LoanRepayment.belongsTo(KittyLoan, { foreignKey: 'loanId', as: 'loan' });
+  LoanRepayment.belongsTo(User, { foreignKey: 'userId', as: 'payer' });
+  LoanRepayment.belongsTo(User, { foreignKey: 'processedBy', as: 'processor' });
+
+  // KittyLoan <-> LoanHistory (1:Many)
+  KittyLoan.hasMany(LoanHistory, { foreignKey: 'loanId', as: 'history' });
+  LoanHistory.belongsTo(KittyLoan, { foreignKey: 'loanId', as: 'loan' });
+  LoanHistory.belongsTo(User, { foreignKey: 'performedBy', as: 'performer' });
 };
 
 // Initialize associations
@@ -59,6 +91,11 @@ const db = {
   PaymentMode,
   TransactionType,
   MemberTransaction,
+  KittyConfig,
+  MemberLoanStatus,
+  KittyLoan,
+  LoanRepayment,
+  LoanHistory,
 };
 
 export default db;
@@ -74,4 +111,9 @@ export {
   PaymentMode,
   TransactionType,
   MemberTransaction,
+  KittyConfig,
+  MemberLoanStatus,
+  KittyLoan,
+  LoanRepayment,
+  LoanHistory,
 };

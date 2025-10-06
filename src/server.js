@@ -17,6 +17,7 @@ import userRoutes from './routes/userRoutes.js';
 import statsRoutes from './routes/statsRoutes.js';
 import beneficiaryRoutes from './routes/beneficiaryRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
+import kittyRoutes from './routes/kittyRoutes.js';
 
 // Load environment variables
 dotenv.config();
@@ -125,6 +126,7 @@ app.get(API_PREFIX, (req, res) => {
       users: `${API_PREFIX}/users`,
       stats: `${API_PREFIX}/stats`,
       transactions: `${API_PREFIX}/transactions`,
+      kitty: `${API_PREFIX}/kitty`,
     },
     documentation: {
       health: '/health',
@@ -151,6 +153,7 @@ app.use(`${API_PREFIX}/users`, userRoutes);
 app.use(`${API_PREFIX}/stats`, statsRoutes);
 app.use(`${API_PREFIX}`, beneficiaryRoutes);
 app.use(`${API_PREFIX}/transactions`, transactionRoutes);
+app.use(`${API_PREFIX}/kitty`, kittyRoutes);
 
 // Socket.IO connection handling
 io.on('connection', (socket) => {

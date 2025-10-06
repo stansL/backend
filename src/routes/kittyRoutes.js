@@ -1,0 +1,637 @@
+import express from 'express';
+import kittyController from '../controllers/kittyController.js';
+import { authenticate, authorize } from '../middleware/authMiddleware.js';
+import { body, param, query } from 'express-validator';
+import { handleValidationErrors } from '../middleware/validationMiddleware.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * tags:
+ *   name: Kitty Management
+ *   description: Kitty loan management system endpoints
+ */
+
+// Apply authentication middleware to all routes
+router.use(authenticate);
+
+// ===== KITTY CONFIGURATION ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/config:
+ *   get:
+ *     summary: Get kitty configuration
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Kitty configuration retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id:
+ *                       type: integer
+ *                       example: 1
+ *                     total_cap:
+ *                       type: number
+ *                       example: 1000000.00
+ *                     current_interest_rate:
+ *                       type: number
+ *                       example: 0.025
+ *                     default_loan_duration_days:
+ *                       type: integer
+ *                       example: 30
+ *                     max_loan_amount:
+ *                       type: number
+ *                       example: 100000.00
+ *                     grace_period_days:
+ *                       type: integer
+ *                       example: 3
+ *                     default_block_duration_months:
+ *                       type: integer
+ *                       example: 6
+ *                     is_active:
+ *                       type: boolean
+ *                       example: true
+ */
+router.get('/config', kittyController.getKittyConfig);
+
+/**
+ * @swagger
+ * /api/v1/kitty/config:
+ *   put:
+ *     summary: Update kitty configuration
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               totalCap:
+ *                 type: number
+ *               currentInterestRate:
+ *                 type: number
+ *               defaultLoanDurationDays:
+ *                 type: integer
+ *               maxLoanAmount:
+ *                 type: number
+ *               gracePeriodDays:
+ *                 type: integer
+ *               defaultBlockDurationMonths:
+ *                 type: integer
+ *     responses:
+ *       200:
+ *         description: Configuration updated successfully
+ */
+router.put('/config', [
+  body('totalCap')
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage('Total cap must be a positive number'),
+  body('currentInterestRate')
+    .optional()
+    .isFloat({ min: 0, max: 1 })
+    .withMessage('Interest rate must be between 0 and 1'),
+  body('defaultLoanDurationDays')
+    .optional()
+    .isInt({ min: 1, max: 365 })
+    .withMessage('Loan duration must be between 1 and 365 days'),
+  body('maxLoanAmount')
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage('Max loan amount must be positive'),
+  body('gracePeriodDays')
+    .optional()
+    .isInt({ min: 0, max: 30 })
+    .withMessage('Grace period must be between 0 and 30 days'),
+  body('defaultBlockDurationMonths')
+    .optional()
+    .isInt({ min: 1, max: 60 })
+    .withMessage('Block duration must be between 1 and 60 months'),
+  handleValidationErrors,
+], kittyController.updateKittyConfig);
+
+// ===== DASHBOARD ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/dashboard:
+ *   get:
+ *     summary: Get kitty dashboard statistics
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Dashboard data retrieved successfully
+ */
+router.get('/dashboard', kittyController.getKittyDashboard);
+
+// ===== MEMBER ELIGIBILITY ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/members/eligibility:
+ *   get:
+ *     summary: Get all member eligibility status
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *         description: Page number
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *         description: Number of items per page
+ *       - in: query
+ *         name: eligibilityFilter
+ *         schema:
+ *           type: string
+ *           enum: [all, eligible, blocked, ineligible]
+ *         description: Filter by eligibility status
+ *     responses:
+ *       200:
+ *         description: Member eligibility data retrieved successfully
+ */
+router.get('/members/eligibility', [
+  query('page')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('Page must be a positive integer'),
+  query('limit')
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage('Limit must be between 1 and 100'),
+  query('eligibilityFilter')
+    .optional()
+    .isIn(['all', 'eligible', 'blocked', 'ineligible'])
+    .withMessage('Invalid eligibility filter'),
+  handleValidationErrors,
+], kittyController.getAllMemberEligibility);
+
+/**
+ * @swagger
+ * /api/v1/kitty/members/{userId}/eligibility:
+ *   get:
+ *     summary: Get specific member eligibility status
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Member eligibility retrieved successfully
+ */
+router.get('/members/:userId/eligibility', [
+  param('userId')
+    .isInt({ min: 1 })
+    .withMessage('User ID must be a positive integer'),
+  handleValidationErrors,
+], kittyController.getMemberEligibility);
+
+/**
+ * @swagger
+ * /api/v1/kitty/members/{userId}/eligibility:
+ *   put:
+ *     summary: Update member eligibility status
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               isEligible:
+ *                 type: boolean
+ *               blockReason:
+ *                 type: string
+ *                 enum: [DEFAULT, MANUAL_ADMIN, LATE_PAYMENT, OTHER]
+ *               blockedUntil:
+ *                 type: string
+ *                 format: date
+ *               lastPaymentBehavior:
+ *                 type: string
+ *                 enum: [EXCELLENT, GOOD, AVERAGE, POOR, DEFAULTED]
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Member eligibility updated successfully
+ */
+router.put('/members/:userId/eligibility', [
+  param('userId')
+    .isInt({ min: 1 })
+    .withMessage('User ID must be a positive integer'),
+  body('isEligible')
+    .optional()
+    .isBoolean()
+    .withMessage('isEligible must be a boolean'),
+  body('blockReason')
+    .optional()
+    .isIn(['DEFAULT', 'MANUAL_ADMIN', 'LATE_PAYMENT', 'OTHER'])
+    .withMessage('Invalid block reason'),
+  body('blockedUntil')
+    .optional()
+    .isISO8601()
+    .withMessage('blockedUntil must be a valid date'),
+  body('lastPaymentBehavior')
+    .optional()
+    .isIn(['EXCELLENT', 'GOOD', 'AVERAGE', 'POOR', 'DEFAULTED'])
+    .withMessage('Invalid payment behavior'),
+  body('notes')
+    .optional()
+    .isLength({ max: 1000 })
+    .withMessage('Notes must be less than 1000 characters'),
+  handleValidationErrors,
+], kittyController.updateMemberEligibility);
+
+// ===== LOAN MANAGEMENT ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans:
+ *   get:
+ *     summary: Get all loans with filtering and pagination
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *       - in: query
+ *         name: status
+ *         schema:
+ *           type: string
+ *           enum: [all, active, COMPLETED, DEFAULTED]
+ *       - in: query
+ *         name: userId
+ *         schema:
+ *           type: integer
+ *       - in: query
+ *         name: overdue
+ *         schema:
+ *           type: string
+ *           enum: [all, true, false]
+ *       - in: query
+ *         name: sortBy
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: sortOrder
+ *         schema:
+ *           type: string
+ *           enum: [ASC, DESC]
+ *     responses:
+ *       200:
+ *         description: Loans retrieved successfully
+ */
+router.get('/loans', [
+  query('page')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('Page must be a positive integer'),
+  query('limit')
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage('Limit must be between 1 and 100'),
+  query('userId')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('User ID must be a positive integer'),
+  query('status')
+    .optional()
+    .isIn(['all', 'active', 'COMPLETED', 'DEFAULTED'])
+    .withMessage('Invalid status filter'),
+  query('overdue')
+    .optional()
+    .isIn(['all', 'true', 'false'])
+    .withMessage('Invalid overdue filter'),
+  query('sortOrder')
+    .optional()
+    .isIn(['ASC', 'DESC'])
+    .withMessage('Sort order must be ASC or DESC'),
+  handleValidationErrors,
+], kittyController.getLoans);
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans:
+ *   post:
+ *     summary: Create a new loan
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - userId
+ *               - principalAmount
+ *             properties:
+ *               userId:
+ *                 type: integer
+ *               principalAmount:
+ *                 type: number
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: Loan created successfully
+ */
+router.post('/loans', [
+  body('userId')
+    .isInt({ min: 1 })
+    .withMessage('User ID must be a positive integer'),
+  body('principalAmount')
+    .isFloat({ min: 0.01 })
+    .withMessage('Principal amount must be greater than 0'),
+  body('notes')
+    .optional()
+    .isLength({ max: 1000 })
+    .withMessage('Notes must be less than 1000 characters'),
+  handleValidationErrors,
+], kittyController.createLoan);
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}:
+ *   get:
+ *     summary: Get loan details
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Loan details retrieved successfully
+ */
+router.get('/loans/:loanId', [
+  param('loanId')
+    .isInt({ min: 1 })
+    .withMessage('Loan ID must be a positive integer'),
+  handleValidationErrors,
+], kittyController.getLoan);
+
+// ===== REPAYMENT ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}/repayments:
+ *   post:
+ *     summary: Record a loan repayment
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - amount
+ *             properties:
+ *               amount:
+ *                 type: number
+ *               paymentMethod:
+ *                 type: string
+ *                 enum: [CASH, MOBILE_MONEY, BANK_TRANSFER, CHEQUE, OTHER]
+ *               referenceNumber:
+ *                 type: string
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Repayment recorded successfully
+ */
+router.post('/loans/:loanId/repayments', [
+  param('loanId')
+    .isInt({ min: 1 })
+    .withMessage('Loan ID must be a positive integer'),
+  body('amount')
+    .isFloat({ min: 0.01 })
+    .withMessage('Amount must be greater than 0'),
+  body('paymentMethod')
+    .optional()
+    .isIn(['CASH', 'MOBILE_MONEY', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'])
+    .withMessage('Invalid payment method'),
+  body('referenceNumber')
+    .optional()
+    .isLength({ max: 100 })
+    .withMessage('Reference number must be less than 100 characters'),
+  body('notes')
+    .optional()
+    .isLength({ max: 1000 })
+    .withMessage('Notes must be less than 1000 characters'),
+  handleValidationErrors,
+], kittyController.recordRepayment);
+
+// ===== LOAN LIFECYCLE ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}/rollover:
+ *   post:
+ *     summary: Rollover a loan
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Loan rolled over successfully
+ */
+router.post('/loans/:loanId/rollover', [
+  param('loanId')
+    .isInt({ min: 1 })
+    .withMessage('Loan ID must be a positive integer'),
+  body('notes')
+    .optional()
+    .isLength({ max: 1000 })
+    .withMessage('Notes must be less than 1000 characters'),
+  handleValidationErrors,
+], kittyController.rolloverLoan);
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}/default:
+ *   post:
+ *     summary: Mark loan as defaulted
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               reason:
+ *                 type: string
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Loan marked as defaulted successfully
+ */
+router.post('/loans/:loanId/default', [
+  param('loanId')
+    .isInt({ min: 1 })
+    .withMessage('Loan ID must be a positive integer'),
+  body('reason')
+    .optional()
+    .isLength({ max: 500 })
+    .withMessage('Reason must be less than 500 characters'),
+  body('notes')
+    .optional()
+    .isLength({ max: 1000 })
+    .withMessage('Notes must be less than 1000 characters'),
+  handleValidationErrors,
+], kittyController.markLoanAsDefault);
+
+// ===== REPORTING ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/reports/overdue:
+ *   get:
+ *     summary: Get overdue loans report
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: gracePeriod
+ *         schema:
+ *           type: boolean
+ *         description: Consider grace period
+ *     responses:
+ *       200:
+ *         description: Overdue loans report retrieved successfully
+ */
+router.get('/reports/overdue', [
+  query('gracePeriod')
+    .optional()
+    .isBoolean()
+    .withMessage('Grace period must be a boolean'),
+  handleValidationErrors,
+], kittyController.getOverdueLoans);
+
+/**
+ * @swagger
+ * /api/v1/kitty/reports:
+ *   get:
+ *     summary: Get comprehensive kitty reports
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: startDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: endDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: reportType
+ *         schema:
+ *           type: string
+ *           enum: [summary, detailed]
+ *     responses:
+ *       200:
+ *         description: Reports generated successfully
+ */
+router.get('/reports', [
+  query('startDate')
+    .optional()
+    .isISO8601()
+    .withMessage('Start date must be a valid date'),
+  query('endDate')
+    .optional()
+    .isISO8601()
+    .withMessage('End date must be a valid date'),
+  query('reportType')
+    .optional()
+    .isIn(['summary', 'detailed'])
+    .withMessage('Report type must be summary or detailed'),
+  handleValidationErrors,
+], kittyController.getKittyReports);
+
+export default router;

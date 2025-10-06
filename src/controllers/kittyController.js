@@ -1,0 +1,1157 @@
+import { 
+  KittyConfig, 
+  MemberLoanStatus, 
+  KittyLoan, 
+  LoanRepayment, 
+  LoanHistory, 
+  User,
+} from '../models/index.js';
+import { Op } from 'sequelize';
+import sequelize from '../config/database.js';
+import logger from '../config/logger.js';
+
+const kittyController = {
+  // ===== KITTY CONFIGURATION MANAGEMENT =====
+  
+  async getKittyConfig(req, res) {
+    try {
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+        include: [
+          { model: User, as: 'creator', attributes: ['id', 'firstName', 'lastName'] },
+          { model: User, as: 'updater', attributes: ['id', 'firstName', 'lastName'] },
+        ],
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        data: config,
+      });
+    } catch (error) {
+      logger.error('Error fetching kitty config:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching kitty configuration',
+        error: error.message,
+      });
+    }
+  },
+
+  async updateKittyConfig(req, res) {
+    try {
+      const {
+        totalCap,
+        currentInterestRate,
+        defaultLoanDurationDays,
+        maxLoanAmount,
+        gracePeriodDays,
+        defaultBlockDurationMonths,
+      } = req.body;
+
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      await config.update({
+        totalCap,
+        currentInterestRate,
+        defaultLoanDurationDays,
+        maxLoanAmount,
+        gracePeriodDays,
+        defaultBlockDurationMonths,
+        updatedBy: req.user.id,
+      });
+
+      res.json({
+        success: true,
+        message: 'Kitty configuration updated successfully',
+        data: config,
+      });
+    } catch (error) {
+      logger.error('Error updating kitty config:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating kitty configuration',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== KITTY DASHBOARD & STATS =====
+  
+  async getKittyDashboard(req, res) {
+    try {
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // Get loan statistics
+      const [
+        totalActiveLoans,
+        totalOutstandingAmount,
+        totalOverdueLoans,
+        totalCompletedLoans,
+        totalDefaultedLoans,
+        totalMembersWithLoans,
+        totalBlockedMembers,
+      ] = await Promise.all([
+        KittyLoan.count({
+          where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+        }),
+        KittyLoan.sum('outstandingPrincipal', {
+          where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+        }) || 0,
+        KittyLoan.count({
+          where: {
+            status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+            currentDueDate: { [Op.lt]: new Date() },
+          },
+        }),
+        KittyLoan.count({
+          where: { status: 'COMPLETED' },
+        }),
+        KittyLoan.count({
+          where: { status: 'DEFAULTED' },
+        }),
+        KittyLoan.count({
+          distinct: 'userId',
+          where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+        }),
+        MemberLoanStatus.count({
+          where: { blockedUntil: { [Op.gt]: new Date() } },
+        }),
+      ]);
+
+      const availableFunds = parseFloat(config.totalCap) - parseFloat(totalOutstandingAmount);
+      const utilization = (parseFloat(totalOutstandingAmount) / parseFloat(config.totalCap)) * 100;
+
+      res.json({
+        success: true,
+        data: {
+          kittyConfig: {
+            totalCap: config.totalCap,
+            currentInterestRate: config.currentInterestRate,
+            availableFunds,
+            utilization: utilization.toFixed(2),
+          },
+          loanStats: {
+            totalActiveLoans,
+            totalOutstandingAmount,
+            totalOverdueLoans,
+            totalCompletedLoans,
+            totalDefaultedLoans,
+            totalMembersWithLoans,
+            totalBlockedMembers,
+          },
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching kitty dashboard:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching kitty dashboard',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== MEMBER ELIGIBILITY MANAGEMENT =====
+  
+  async getMemberEligibility(req, res) {
+    try {
+      const { userId } = req.params;
+
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+        include: [
+          { model: User, as: 'user', attributes: ['id', 'firstName', 'lastName', 'email'] },
+        ],
+      });
+
+      if (!memberStatus) {
+        return res.status(404).json({
+          success: false,
+          message: 'Member loan status not found',
+        });
+      }
+
+      // Check for active loans
+      const activeLoans = await KittyLoan.count({
+        where: {
+          userId,
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+        },
+      });
+
+      // Calculate actual eligibility
+      const isCurrentlyBlocked = memberStatus.isCurrentlyBlocked();
+      const hasActiveLoan = activeLoans > 0;
+      const isEligible = memberStatus.isEligible && !isCurrentlyBlocked && !hasActiveLoan;
+
+      res.json({
+        success: true,
+        data: {
+          ...memberStatus.toJSON(),
+          hasActiveLoan,
+          isCurrentlyBlocked,
+          actualEligibility: isEligible,
+          daysUntilUnblocked: memberStatus.getDaysUntilUnblocked(),
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching member eligibility:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching member eligibility',
+        error: error.message,
+      });
+    }
+  },
+
+  async getAllMemberEligibility(req, res) {
+    try {
+      const { page = 1, limit = 50, eligibilityFilter = 'all' } = req.query;
+      const offset = (page - 1) * limit;
+
+      const whereClause = {};
+      
+      if (eligibilityFilter === 'eligible') {
+        whereClause.isEligible = true;
+        whereClause.blockedUntil = { [Op.or]: [null, { [Op.lt]: new Date() }] };
+      } else if (eligibilityFilter === 'blocked') {
+        whereClause.blockedUntil = { [Op.gt]: new Date() };
+      } else if (eligibilityFilter === 'ineligible') {
+        whereClause.isEligible = false;
+      }
+
+      const { count, rows } = await MemberLoanStatus.findAndCountAll({
+        where: whereClause,
+        include: [
+          { model: User, as: 'user', attributes: ['id', 'firstName', 'lastName', 'email'] },
+        ],
+        limit: parseInt(limit),
+        offset: parseInt(offset),
+        order: [['updatedAt', 'DESC']],
+      });
+
+      // Add active loan status for each member
+      const memberIds = rows.map(row => row.userId);
+      const activeLoansCount = await KittyLoan.findAll({
+        where: {
+          userId: { [Op.in]: memberIds },
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+        },
+        attributes: ['userId', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        group: ['userId'],
+        raw: true,
+      });
+
+      const activeLoanMap = activeLoansCount.reduce((acc, item) => {
+        acc[item.userId] = parseInt(item.count);
+        return acc;
+      }, {});
+
+      const membersWithStatus = rows.map(member => ({
+        ...member.toJSON(),
+        hasActiveLoan: (activeLoanMap[member.userId] || 0) > 0,
+        isCurrentlyBlocked: member.isCurrentlyBlocked(),
+        actualEligibility: member.calculateEligibility() && !activeLoanMap[member.userId],
+        daysUntilUnblocked: member.getDaysUntilUnblocked(),
+      }));
+
+      res.json({
+        success: true,
+        data: membersWithStatus,
+        pagination: {
+          page: parseInt(page),
+          limit: parseInt(limit),
+          total: count,
+          pages: Math.ceil(count / limit),
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching all member eligibility:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching member eligibility data',
+        error: error.message,
+      });
+    }
+  },
+
+  async updateMemberEligibility(req, res) {
+    try {
+      const { userId } = req.params;
+      const {
+        isEligible,
+        blockReason,
+        blockedUntil,
+        lastPaymentBehavior,
+        notes,
+      } = req.body;
+
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+      });
+
+      if (!memberStatus) {
+        return res.status(404).json({
+          success: false,
+          message: 'Member loan status not found',
+        });
+      }
+
+      await memberStatus.update({
+        isEligible,
+        blockReason,
+        blockedUntil,
+        lastPaymentBehavior,
+        notes,
+        updatedBy: req.user.id,
+      });
+
+      res.json({
+        success: true,
+        message: 'Member eligibility updated successfully',
+        data: memberStatus,
+      });
+    } catch (error) {
+      logger.error('Error updating member eligibility:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating member eligibility',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== LOAN MANAGEMENT =====
+  
+  async createLoan(req, res) {
+    const transaction = await sequelize.transaction();
+    
+    try {
+      const {
+        userId,
+        principalAmount,
+        notes,
+      } = req.body;
+
+      // 1. Validate member eligibility
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+        transaction,
+      });
+
+      if (!memberStatus) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Member loan status not found',
+        });
+      }
+
+      if (!memberStatus.calculateEligibility() || memberStatus.isCurrentlyBlocked()) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Member is not eligible for a loan',
+        });
+      }
+
+      // 2. Check for active loans
+      const activeLoans = await KittyLoan.count({
+        where: {
+          userId,
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+        },
+        transaction,
+      });
+
+      if (activeLoans > 0) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Member already has an active loan',
+        });
+      }
+
+      // 3. Get kitty configuration
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+        transaction,
+      });
+
+      if (!config) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // 4. Validate loan amount
+      if (principalAmount > config.maxLoanAmount) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Loan amount cannot exceed ${config.maxLoanAmount}`,
+        });
+      }
+
+      // 5. Check available funds
+      const totalOutstanding = await KittyLoan.sum('outstandingPrincipal', {
+        where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+        transaction,
+      }) || 0;
+
+      const availableFunds = parseFloat(config.totalCap) - parseFloat(totalOutstanding);
+      
+      if (principalAmount > availableFunds) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Insufficient funds in kitty. Available: ${availableFunds}`,
+        });
+      }
+
+      // 6. Calculate loan details
+      const interestAmount = parseFloat(principalAmount) * parseFloat(config.currentInterestRate);
+      const totalAmountDue = parseFloat(principalAmount) + interestAmount;
+      const disbursementDate = new Date();
+      const dueDate = new Date(disbursementDate.getTime() + (config.defaultLoanDurationDays * 24 * 60 * 60 * 1000));
+
+      // 7. Create loan
+      const loanId = KittyLoan.generateLoanId();
+      const loan = await KittyLoan.create({
+        loanId,
+        userId,
+        principalAmount,
+        interestRate: config.currentInterestRate,
+        interestAmount,
+        totalAmountDue,
+        outstandingPrincipal: principalAmount,
+        outstandingInterest: interestAmount,
+        disbursementDate,
+        dueDate,
+        currentDueDate: dueDate,
+        disbursedBy: req.user.id,
+        approvedBy: req.user.id,
+        notes,
+      }, { transaction });
+
+      // 8. Update member loan statistics
+      await memberStatus.update({
+        totalLoansTaken: memberStatus.totalLoansTaken + 1,
+      }, { transaction });
+
+      // 9. Create loan history entry
+      await LoanHistory.logLoanCreation(
+        loan.id,
+        principalAmount,
+        req.user.id,
+        { loanId, userId },
+      );
+
+      await LoanHistory.logDisbursement(
+        loan.id,
+        principalAmount,
+        req.user.id,
+        { method: 'SYSTEM', notes },
+      );
+
+      await transaction.commit();
+
+      // Fetch the created loan with associations
+      const createdLoan = await KittyLoan.findByPk(loan.id, {
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
+          { model: User, as: 'disburser', attributes: ['id', 'firstName', 'lastName'] },
+        ],
+      });
+
+      res.status(201).json({
+        success: true,
+        message: 'Loan created successfully',
+        data: createdLoan,
+      });
+    } catch (error) {
+      await transaction.rollback();
+      logger.error('Error creating loan:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error creating loan',
+        error: error.message,
+      });
+    }
+  },
+
+  async getLoans(req, res) {
+    try {
+      const {
+        page = 1,
+        limit = 20,
+        status = 'all',
+        userId,
+        overdue = 'all',
+        sortBy = 'disbursementDate',
+        sortOrder = 'DESC',
+      } = req.query;
+
+      const offset = (page - 1) * limit;
+      const whereClause = {};
+
+      // Filter by status
+      if (status !== 'all') {
+        if (status === 'active') {
+          whereClause.status = ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'];
+        } else {
+          whereClause.status = status.toUpperCase();
+        }
+      }
+
+      // Filter by user
+      if (userId) {
+        whereClause.userId = userId;
+      }
+
+      // Filter by overdue status
+      if (overdue === 'true') {
+        whereClause.currentDueDate = { [Op.lt]: new Date() };
+        whereClause.status = ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'];
+      } else if (overdue === 'false') {
+        whereClause.currentDueDate = { [Op.gte]: new Date() };
+      }
+
+      const { count, rows } = await KittyLoan.findAndCountAll({
+        where: whereClause,
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
+          { model: User, as: 'disburser', attributes: ['id', 'firstName', 'lastName'] },
+          { model: User, as: 'approver', attributes: ['id', 'firstName', 'lastName'] },
+        ],
+        limit: parseInt(limit),
+        offset: parseInt(offset),
+        order: [[sortBy, sortOrder.toUpperCase()]],
+      });
+
+      // Add computed fields
+      const loansWithDetails = rows.map(loan => ({
+        ...loan.toJSON(),
+        isOverdue: loan.isOverdue(),
+        daysOverdue: loan.getDaysOverdue(),
+        canRollover: loan.canRollover(),
+        totalOutstanding: loan.getTotalOutstanding(),
+        paymentProgress: loan.getPaymentProgress(),
+      }));
+
+      res.json({
+        success: true,
+        data: loansWithDetails,
+        pagination: {
+          page: parseInt(page),
+          limit: parseInt(limit),
+          total: count,
+          pages: Math.ceil(count / limit),
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching loans:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching loans',
+        error: error.message,
+      });
+    }
+  },
+
+  async getLoan(req, res) {
+    try {
+      const { loanId } = req.params;
+
+      const loan = await KittyLoan.findByPk(loanId, {
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
+          { model: User, as: 'disburser', attributes: ['id', 'firstName', 'lastName'] },
+          { model: User, as: 'approver', attributes: ['id', 'firstName', 'lastName'] },
+          {
+            model: LoanRepayment,
+            as: 'repayments',
+            include: [
+              { model: User, as: 'processor', attributes: ['id', 'firstName', 'lastName'] },
+            ],
+            order: [['paymentDate', 'DESC']],
+          },
+          {
+            model: LoanHistory,
+            as: 'history',
+            include: [
+              { model: User, as: 'performer', attributes: ['id', 'firstName', 'lastName'] },
+            ],
+            order: [['createdAt', 'DESC']],
+          },
+        ],
+      });
+
+      if (!loan) {
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        data: {
+          ...loan.toJSON(),
+          isOverdue: loan.isOverdue(),
+          daysOverdue: loan.getDaysOverdue(),
+          canRollover: loan.canRollover(),
+          totalOutstanding: loan.getTotalOutstanding(),
+          paymentProgress: loan.getPaymentProgress(),
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching loan details:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching loan details',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== LOAN REPAYMENT MANAGEMENT =====
+  
+  async recordRepayment(req, res) {
+    const transaction = await sequelize.transaction();
+    
+    try {
+      const { loanId } = req.params;
+      const {
+        amount,
+        paymentMethod = 'CASH',
+        referenceNumber,
+        notes,
+      } = req.body;
+
+      // 1. Validate loan exists and is active
+      const loan = await KittyLoan.findByPk(loanId, { transaction });
+
+      if (!loan) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      if (!['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'].includes(loan.status)) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot make payment on this loan',
+        });
+      }
+
+      // 2. Validate payment amount
+      const totalOutstanding = loan.getTotalOutstanding();
+      if (parseFloat(amount) > totalOutstanding || parseFloat(amount) <= 0) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Payment amount must be between 0 and ${totalOutstanding}`,
+        });
+      }
+
+      // 3. Calculate payment allocation (interest first)
+      const allocation = LoanRepayment.calculateAllocation(
+        amount,
+        loan.outstandingInterest,
+        loan.outstandingPrincipal,
+      );
+
+      // 4. Create repayment record
+      const repaymentId = LoanRepayment.generateRepaymentId();
+      const repayment = await LoanRepayment.create({
+        repaymentId,
+        loanId: loan.id,
+        userId: loan.userId,
+        amount,
+        principalPortion: allocation.principalPortion,
+        interestPortion: allocation.interestPortion,
+        paymentDate: new Date(),
+        paymentMethod,
+        referenceNumber,
+        processedBy: req.user.id,
+        notes,
+      }, { transaction });
+
+      // 5. Update loan outstanding amounts
+      const newOutstandingInterest = Math.max(0, parseFloat(loan.outstandingInterest) - allocation.interestPortion);
+      const newOutstandingPrincipal = Math.max(0, parseFloat(loan.outstandingPrincipal) - allocation.principalPortion);
+      const newTotalPaid = parseFloat(loan.totalPaid) + parseFloat(amount);
+
+      // 6. Determine new loan status
+      let newStatus = loan.status;
+      let completionDate = null;
+      let isRolloverEligible = false;
+
+      if (newOutstandingPrincipal === 0 && newOutstandingInterest === 0) {
+        newStatus = 'COMPLETED';
+        completionDate = new Date();
+      } else if (newTotalPaid > 0) {
+        newStatus = 'PARTIALLY_PAID';
+        // Check if interest is fully paid (eligible for rollover)
+        if (newOutstandingInterest === 0) {
+          isRolloverEligible = true;
+        }
+      }
+
+      // 7. Update loan
+      await loan.update({
+        outstandingPrincipal: newOutstandingPrincipal,
+        outstandingInterest: newOutstandingInterest,
+        totalPaid: newTotalPaid,
+        status: newStatus,
+        completionDate,
+        isRolloverEligible,
+      }, { transaction });
+
+      // 8. Update member loan status if completed
+      if (newStatus === 'COMPLETED') {
+        const memberStatus = await MemberLoanStatus.findOne({
+          where: { userId: loan.userId },
+          transaction,
+        });
+
+        if (memberStatus && memberStatus.lastPaymentBehavior !== 'EXCELLENT') {
+          await memberStatus.update({
+            lastPaymentBehavior: 'GOOD', // Improve behavior on completion
+          }, { transaction });
+        }
+
+        // Log completion
+        await LoanHistory.logCompletion(loan.id, req.user.id, {
+          finalPayment: amount,
+          repaymentId,
+        });
+      } else {
+        // Log payment
+        await LoanHistory.logPayment(loan.id, amount, req.user.id, {
+          allocation,
+          repaymentId,
+          paymentMethod,
+        });
+      }
+
+      await transaction.commit();
+
+      // Fetch updated loan with repayment
+      const updatedLoan = await KittyLoan.findByPk(loan.id, {
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName'] },
+          {
+            model: LoanRepayment,
+            as: 'repayments',
+            where: { id: repayment.id },
+            required: false,
+            include: [
+              { model: User, as: 'processor', attributes: ['id', 'firstName', 'lastName'] },
+            ],
+          },
+        ],
+      });
+
+      res.json({
+        success: true,
+        message: 'Payment recorded successfully',
+        data: {
+          loan: updatedLoan,
+          repayment: updatedLoan.repayments[0],
+          allocation,
+        },
+      });
+    } catch (error) {
+      await transaction.rollback();
+      logger.error('Error recording repayment:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error recording repayment',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== LOAN LIFECYCLE MANAGEMENT =====
+  
+  async rolloverLoan(req, res) {
+    const transaction = await sequelize.transaction();
+    
+    try {
+      const { loanId } = req.params;
+      const { notes } = req.body;
+
+      // 1. Validate loan
+      const loan = await KittyLoan.findByPk(loanId, { transaction });
+
+      if (!loan) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      if (!loan.canRollover()) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Loan is not eligible for rollover. Interest must be fully paid.',
+        });
+      }
+
+      // 2. Get current kitty config for new interest rate
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+        transaction,
+      });
+
+      if (!config) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // 3. Calculate new interest on remaining principal
+      const remainingPrincipal = parseFloat(loan.outstandingPrincipal);
+      const newInterestAmount = remainingPrincipal * parseFloat(config.currentInterestRate);
+      const newDueDate = new Date(Date.now() + (config.defaultLoanDurationDays * 24 * 60 * 60 * 1000));
+      const newTotalAmountDue = remainingPrincipal + newInterestAmount;
+
+      // 4. Update loan
+      await loan.update({
+        interestRate: config.currentInterestRate,
+        interestAmount: parseFloat(loan.interestAmount) + newInterestAmount,
+        outstandingInterest: newInterestAmount,
+        totalAmountDue: newTotalAmountDue,
+        currentDueDate: newDueDate,
+        status: 'ROLLED_OVER',
+        rolloverCount: loan.rolloverCount + 1,
+        isRolloverEligible: false,
+      }, { transaction });
+
+      // 5. Log rollover
+      await LoanHistory.logRollover(loan.id, remainingPrincipal, req.user.id, {
+        newInterestAmount,
+        newDueDate,
+        rolloverCount: loan.rolloverCount + 1,
+        notes,
+      });
+
+      await transaction.commit();
+
+      res.json({
+        success: true,
+        message: 'Loan rolled over successfully',
+        data: {
+          loanId: loan.loanId,
+          remainingPrincipal,
+          newInterestAmount,
+          newDueDate,
+          rolloverCount: loan.rolloverCount + 1,
+        },
+      });
+    } catch (error) {
+      await transaction.rollback();
+      logger.error('Error rolling over loan:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error rolling over loan',
+        error: error.message,
+      });
+    }
+  },
+
+  async markLoanAsDefault(req, res) {
+    const transaction = await sequelize.transaction();
+    
+    try {
+      const { loanId } = req.params;
+      const { reason, notes } = req.body;
+
+      // 1. Validate loan
+      const loan = await KittyLoan.findByPk(loanId, { transaction });
+
+      if (!loan) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      if (loan.status === 'DEFAULTED') {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Loan is already marked as defaulted',
+        });
+      }
+
+      // 2. Get kitty config for block duration
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+        transaction,
+      });
+
+      if (!config) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // 3. Calculate block until date
+      const blockUntilDate = new Date();
+      blockUntilDate.setMonth(blockUntilDate.getMonth() + config.defaultBlockDurationMonths);
+
+      // 4. Update loan status
+      const outstandingAmount = loan.getTotalOutstanding();
+      await loan.update({
+        status: 'DEFAULTED',
+        defaultDate: new Date(),
+      }, { transaction });
+
+      // 5. Update member loan status
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId: loan.userId },
+        transaction,
+      });
+
+      if (memberStatus) {
+        await memberStatus.update({
+          isEligible: false,
+          blockedUntil: blockUntilDate,
+          blockReason: 'DEFAULT',
+          lastPaymentBehavior: 'DEFAULTED',
+          totalDefaults: memberStatus.totalDefaults + 1,
+          lastDefaultDate: new Date(),
+          notes: `Blocked due to loan default. ${notes || ''}`,
+          updatedBy: req.user.id,
+        }, { transaction });
+      }
+
+      // 6. Log default
+      await LoanHistory.logDefault(loan.id, outstandingAmount, req.user.id, {
+        reason,
+        blockUntilDate,
+        outstandingPrincipal: loan.outstandingPrincipal,
+        outstandingInterest: loan.outstandingInterest,
+        notes,
+      });
+
+      await transaction.commit();
+
+      res.json({
+        success: true,
+        message: 'Loan marked as defaulted and member blocked',
+        data: {
+          loanId: loan.loanId,
+          outstandingAmount,
+          blockUntilDate,
+          memberBlocked: true,
+        },
+      });
+    } catch (error) {
+      await transaction.rollback();
+      logger.error('Error marking loan as default:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error marking loan as default',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== REPORTING & ANALYTICS =====
+  
+  async getOverdueLoans(req, res) {
+    try {
+      const { gracePeriod = false } = req.query;
+
+      // Get kitty config for grace period
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // Calculate overdue date considering grace period
+      const overdueDate = new Date();
+      if (gracePeriod === 'true') {
+        overdueDate.setDate(overdueDate.getDate() - config.gracePeriodDays);
+      }
+
+      const overdueLoans = await KittyLoan.findAll({
+        where: {
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+          currentDueDate: { [Op.lt]: overdueDate },
+        },
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
+        ],
+        order: [['currentDueDate', 'ASC']],
+      });
+
+      const overdueLoansWithDetails = overdueLoans.map(loan => ({
+        ...loan.toJSON(),
+        daysOverdue: loan.getDaysOverdue(),
+        totalOutstanding: loan.getTotalOutstanding(),
+        gracePeriodExpired: loan.getDaysOverdue() > config.gracePeriodDays,
+      }));
+
+      res.json({
+        success: true,
+        data: overdueLoansWithDetails,
+        summary: {
+          totalOverdueLoans: overdueLoans.length,
+          totalOverdueAmount: overdueLoans.reduce((sum, loan) => sum + loan.getTotalOutstanding(), 0),
+          gracePeriodDays: config.gracePeriodDays,
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching overdue loans:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching overdue loans',
+        error: error.message,
+      });
+    }
+  },
+
+  async getKittyReports(req, res) {
+    try {
+      const { startDate, endDate, reportType = 'summary' } = req.query;
+
+      const dateFilter = {};
+      if (startDate) dateFilter[Op.gte] = new Date(startDate);
+      if (endDate) dateFilter[Op.lte] = new Date(endDate);
+
+      const whereClause = Object.keys(dateFilter).length > 0 
+        ? { disbursementDate: dateFilter }
+        : {};
+
+      // Get comprehensive loan statistics
+      const [
+        totalLoansInPeriod,
+        totalDisbursedAmount,
+        totalRepaidAmount,
+        totalInterestEarned,
+        completedLoans,
+        defaultedLoans,
+        activeLoans,
+      ] = await Promise.all([
+        KittyLoan.count({ where: whereClause }),
+        KittyLoan.sum('principalAmount', { where: whereClause }) || 0,
+        KittyLoan.sum('totalPaid', { where: whereClause }) || 0,
+        LoanRepayment.sum('interestPortion', {
+          where: Object.keys(dateFilter).length > 0 
+            ? { paymentDate: dateFilter }
+            : {},
+        }) || 0,
+        KittyLoan.count({ where: { ...whereClause, status: 'COMPLETED' } }),
+        KittyLoan.count({ where: { ...whereClause, status: 'DEFAULTED' } }),
+        KittyLoan.count({ where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] } }),
+      ]);
+
+      const detailedData = {};
+      
+      if (reportType === 'detailed') {
+        // Get member-wise statistics
+        const memberStats = await KittyLoan.findAll({
+          where: whereClause,
+          attributes: [
+            'userId',
+            [sequelize.fn('COUNT', sequelize.col('KittyLoan.id')), 'totalLoans'],
+            [sequelize.fn('SUM', sequelize.col('principal_amount')), 'totalBorrowed'],
+            [sequelize.fn('SUM', sequelize.col('total_paid')), 'totalRepaid'],
+            [sequelize.fn('AVG', sequelize.col('principal_amount')), 'avgLoanAmount'],
+          ],
+          include: [
+            { model: User, as: 'borrower', attributes: ['firstName', 'lastName', 'email'] },
+          ],
+          group: ['userId', 'borrower.id'],
+          raw: false,
+        });
+
+        detailedData.memberStats = memberStats;
+      }
+
+      res.json({
+        success: true,
+        data: {
+          summary: {
+            totalLoansInPeriod,
+            totalDisbursedAmount: parseFloat(totalDisbursedAmount),
+            totalRepaidAmount: parseFloat(totalRepaidAmount),
+            totalInterestEarned: parseFloat(totalInterestEarned),
+            completedLoans,
+            defaultedLoans,
+            activeLoans,
+            repaymentRate: totalDisbursedAmount > 0 
+              ? ((totalRepaidAmount / totalDisbursedAmount) * 100).toFixed(2)
+              : 0,
+            defaultRate: totalLoansInPeriod > 0 
+              ? ((defaultedLoans / totalLoansInPeriod) * 100).toFixed(2)
+              : 0,
+          },
+          ...detailedData,
+        },
+        filters: {
+          startDate: startDate || null,
+          endDate: endDate || null,
+          reportType,
+        },
+      });
+    } catch (error) {
+      logger.error('Error generating kitty reports:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error generating kitty reports',
+        error: error.message,
+      });
+    }
+  },
+};
+
+export default kittyController;

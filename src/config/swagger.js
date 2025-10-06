@@ -893,6 +893,401 @@ const options = {
             },
           },
         },
+        // ===== KITTY MANAGEMENT SCHEMAS =====
+        KittyConfig: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Configuration ID',
+              example: 1,
+            },
+            total_cap: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Maximum amount available in the kitty',
+              example: 1000000.00,
+            },
+            current_interest_rate: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Current interest rate as decimal (e.g., 0.025 for 2.5%)',
+              example: 0.025,
+            },
+            default_loan_duration_days: {
+              type: 'integer',
+              description: 'Default loan duration in days',
+              example: 30,
+            },
+            max_loan_amount: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Maximum loan amount per member',
+              example: 100000.00,
+            },
+            grace_period_days: {
+              type: 'integer',
+              description: 'Grace period before default',
+              example: 3,
+            },
+            default_block_duration_months: {
+              type: 'integer',
+              description: 'How long to block defaulters (months)',
+              example: 6,
+            },
+            is_active: {
+              type: 'boolean',
+              description: 'Whether configuration is active',
+              example: true,
+            },
+            created_at: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Creation timestamp',
+            },
+            updated_at: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Last update timestamp',
+            },
+          },
+        },
+        MemberLoanStatus: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Status record ID',
+              example: 1,
+            },
+            user_id: {
+              type: 'integer',
+              description: 'User ID',
+              example: 5,
+            },
+            is_eligible: {
+              type: 'boolean',
+              description: 'Current eligibility status',
+              example: true,
+            },
+            blocked_until: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Date until which member is blocked (null if not blocked)',
+              nullable: true,
+            },
+            block_reason: {
+              type: 'string',
+              enum: ['DEFAULT', 'MANUAL_ADMIN', 'LATE_PAYMENT', 'OTHER'],
+              description: 'Reason for blocking',
+              nullable: true,
+            },
+            last_payment_behavior: {
+              type: 'string',
+              enum: ['EXCELLENT', 'GOOD', 'AVERAGE', 'POOR', 'DEFAULTED'],
+              description: 'Assessment of payment behavior',
+              example: 'GOOD',
+            },
+            total_loans_taken: {
+              type: 'integer',
+              description: 'Total number of loans taken',
+              example: 2,
+            },
+            total_defaults: {
+              type: 'integer',
+              description: 'Total number of defaults',
+              example: 0,
+            },
+            last_default_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Date of last default',
+              nullable: true,
+            },
+            notes: {
+              type: 'string',
+              description: 'Additional notes',
+              example: 'Good payment history',
+            },
+          },
+        },
+        KittyLoan: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Loan record ID',
+              example: 1,
+            },
+            loan_id: {
+              type: 'string',
+              description: 'Unique loan identifier',
+              example: 'KL_2025_001',
+            },
+            user_id: {
+              type: 'integer',
+              description: 'Borrower user ID',
+              example: 5,
+            },
+            principal_amount: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Original loan amount',
+              example: 50000.00,
+            },
+            interest_rate: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Interest rate applied to this loan',
+              example: 0.025,
+            },
+            interest_amount: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total interest amount calculated',
+              example: 1250.00,
+            },
+            total_amount_due: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Principal + Interest',
+              example: 51250.00,
+            },
+            outstanding_principal: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Remaining principal amount',
+              example: 25000.00,
+            },
+            outstanding_interest: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Remaining interest amount',
+              example: 0.00,
+            },
+            total_paid: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total amount paid so far',
+              example: 26250.00,
+            },
+            disbursement_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Date loan was disbursed',
+            },
+            due_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Original due date',
+            },
+            current_due_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Current due date (may change with rollovers)',
+            },
+            status: {
+              type: 'string',
+              enum: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'COMPLETED', 'DEFAULTED', 'WRITTEN_OFF'],
+              description: 'Current loan status',
+              example: 'PARTIALLY_PAID',
+            },
+            rollover_count: {
+              type: 'integer',
+              description: 'Number of times loan has been rolled over',
+              example: 0,
+            },
+            is_rollover_eligible: {
+              type: 'boolean',
+              description: 'Whether loan can be rolled over (interest paid)',
+              example: true,
+            },
+            default_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Date loan was marked as defaulted',
+              nullable: true,
+            },
+            completion_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Date loan was fully paid',
+              nullable: true,
+            },
+            notes: {
+              type: 'string',
+              description: 'Additional loan notes',
+              example: 'Regular payment schedule',
+            },
+          },
+        },
+        LoanRepayment: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Repayment record ID',
+              example: 1,
+            },
+            repayment_id: {
+              type: 'string',
+              description: 'Unique repayment identifier',
+              example: 'REP_2025_001',
+            },
+            loan_id: {
+              type: 'integer',
+              description: 'Associated loan ID',
+              example: 1,
+            },
+            user_id: {
+              type: 'integer',
+              description: 'Payer user ID',
+              example: 5,
+            },
+            amount: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total repayment amount',
+              example: 26250.00,
+            },
+            principal_portion: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Amount allocated to principal',
+              example: 25000.00,
+            },
+            interest_portion: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Amount allocated to interest',
+              example: 1250.00,
+            },
+            payment_date: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Date payment was made',
+            },
+            payment_method: {
+              type: 'string',
+              enum: ['CASH', 'MOBILE_MONEY', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'],
+              description: 'Payment method used',
+              example: 'MOBILE_MONEY',
+            },
+            reference_number: {
+              type: 'string',
+              description: 'Payment reference (e.g., M-Pesa code)',
+              example: 'PH12345678',
+            },
+            receipt_number: {
+              type: 'string',
+              description: 'Internal receipt number',
+              example: 'RCP001',
+            },
+            status: {
+              type: 'string',
+              enum: ['PENDING', 'CONFIRMED', 'REVERSED'],
+              description: 'Repayment status',
+              example: 'CONFIRMED',
+            },
+            notes: {
+              type: 'string',
+              description: 'Payment notes',
+              example: 'Partial payment - interest cleared',
+            },
+          },
+        },
+        LoanHistory: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'History record ID',
+              example: 1,
+            },
+            loan_id: {
+              type: 'integer',
+              description: 'Associated loan ID',
+              example: 1,
+            },
+            action: {
+              type: 'string',
+              enum: ['CREATED', 'DISBURSED', 'PAYMENT_RECEIVED', 'ROLLED_OVER', 'DEFAULTED', 'COMPLETED', 'WRITTEN_OFF'],
+              description: 'Action performed',
+              example: 'PAYMENT_RECEIVED',
+            },
+            description: {
+              type: 'string',
+              description: 'Action description',
+              example: 'Partial payment received - 26250.00 KES',
+            },
+            amount_involved: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Amount involved in this action (if applicable)',
+              example: 26250.00,
+              nullable: true,
+            },
+            performed_by: {
+              type: 'integer',
+              description: 'User who performed the action',
+              example: 1,
+            },
+            created_at: {
+              type: 'string',
+              format: 'date-time',
+              description: 'Action timestamp',
+            },
+          },
+        },
+        KittyDashboard: {
+          type: 'object',
+          properties: {
+            total_kitty_cap: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total kitty capacity',
+              example: 1000000.00,
+            },
+            total_disbursed: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total amount currently disbursed',
+              example: 450000.00,
+            },
+            available_for_lending: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Amount available for new loans',
+              example: 550000.00,
+            },
+            total_interest_earned: {
+              type: 'number',
+              format: 'decimal',
+              description: 'Total interest collected',
+              example: 12500.00,
+            },
+            active_loans_count: {
+              type: 'integer',
+              description: 'Number of active loans',
+              example: 8,
+            },
+            defaulted_loans_count: {
+              type: 'integer',
+              description: 'Number of defaulted loans',
+              example: 1,
+            },
+            total_members: {
+              type: 'integer',
+              description: 'Total eligible members',
+              example: 45,
+            },
+            blocked_members: {
+              type: 'integer',
+              description: 'Number of blocked members',
+              example: 2,
+            },
+          },
+        },
       },
     },
     security: [
