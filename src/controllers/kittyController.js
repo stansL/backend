@@ -115,6 +115,7 @@ const kittyController = {
         totalDefaultedLoans,
         totalMembersWithLoans,
         totalBlockedMembers,
+        totalInterestEarned,
       ] = await Promise.all([
         KittyLoan.count({
           where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
@@ -141,6 +142,9 @@ const kittyController = {
         MemberLoanStatus.count({
           where: { blockedUntil: { [Op.gt]: new Date() } },
         }),
+        LoanRepayment.sum('interestPortion', {
+          where: { status: 'CONFIRMED' },
+        }) || 0,
       ]);
 
       const availableFunds = parseFloat(config.totalCap) - parseFloat(totalOutstandingAmount);
@@ -163,6 +167,7 @@ const kittyController = {
             totalDefaultedLoans,
             totalMembersWithLoans,
             totalBlockedMembers,
+            totalInterestEarned,
           },
         },
       });

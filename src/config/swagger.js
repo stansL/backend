@@ -1242,40 +1242,86 @@ const options = {
         KittyDashboard: {
           type: 'object',
           properties: {
-            total_kitty_cap: {
-              type: 'number',
-              format: 'decimal',
-              description: 'Total kitty capacity',
-              example: 1000000.00,
+            kittyConfig: {
+              type: 'object',
+              properties: {
+                totalCap: {
+                  type: 'number',
+                  format: 'decimal',
+                  description: 'Total kitty capacity',
+                  example: 1000000.00,
+                },
+                currentInterestRate: {
+                  type: 'number',
+                  format: 'decimal',
+                  description: 'Current interest rate',
+                  example: 0.025,
+                },
+                availableFunds: {
+                  type: 'number',
+                  format: 'decimal',
+                  description: 'Amount available for new loans',
+                  example: 550000.00,
+                },
+                utilization: {
+                  type: 'string',
+                  description: 'Utilization percentage as string',
+                  example: '45.00',
+                },
+              },
             },
-            total_disbursed: {
-              type: 'number',
-              format: 'decimal',
-              description: 'Total amount currently disbursed',
-              example: 450000.00,
+            loanStats: {
+              type: 'object',
+              properties: {
+                totalActiveLoans: {
+                  type: 'integer',
+                  description: 'Number of active loans',
+                  example: 8,
+                },
+                totalOutstandingAmount: {
+                  type: 'number',
+                  format: 'decimal',
+                  description: 'Total outstanding loan amount',
+                  example: 450000.00,
+                },
+                totalOverdueLoans: {
+                  type: 'integer',
+                  description: 'Number of overdue loans',
+                  example: 2,
+                },
+                totalCompletedLoans: {
+                  type: 'integer',
+                  description: 'Number of completed loans',
+                  example: 15,
+                },
+                totalDefaultedLoans: {
+                  type: 'integer',
+                  description: 'Number of defaulted loans',
+                  example: 1,
+                },
+                totalMembersWithLoans: {
+                  type: 'integer',
+                  description: 'Number of members with active loans',
+                  example: 6,
+                },
+                totalBlockedMembers: {
+                  type: 'integer',
+                  description: 'Number of blocked members',
+                  example: 2,
+                },
+                totalInterestEarned: {
+                  type: 'number',
+                  format: 'decimal',
+                  description: 'Total interest collected from confirmed repayments',
+                  example: 12500.00,
+                },
+              },
             },
-            available_for_lending: {
-              type: 'number',
-              format: 'decimal',
-              description: 'Amount available for new loans',
-              example: 550000.00,
-            },
-            total_interest_earned: {
-              type: 'number',
-              format: 'decimal',
-              description: 'Total interest collected',
-              example: 12500.00,
-            },
-            active_loans_count: {
-              type: 'integer',
-              description: 'Number of active loans',
-              example: 8,
-            },
-            defaulted_loans_count: {
-              type: 'integer',
-              description: 'Number of defaulted loans',
-              example: 1,
-            },
+          },
+        },
+        KittyDashboardLegacy: {
+          type: 'object',
+          properties: {
             total_members: {
               type: 'integer',
               description: 'Total eligible members',
