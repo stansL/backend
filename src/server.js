@@ -62,7 +62,13 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
 }));
-app.use(limiter);
+// app.use(limiter);
+// Conditionally apply rate limiting only in production
+if (process.env.NODE_ENV !== 'production') {
+  // Skip rate limiting in dev
+} else {
+  app.use(limiter);
+}
 app.use(express.json({ 
   limit: '10mb',
   verify: (req, res, buf, _encoding) => {

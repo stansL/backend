@@ -809,6 +809,51 @@ const kittyController = {
     }
   },
 
+  async getLoanRepayments(req, res) {
+    try {
+      const { loanId } = req.params;
+
+      // First verify the loan exists
+      const loan = await KittyLoan.findByPk(loanId);
+      if (!loan) {
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      // Get all repayments for this loan
+      const repayments = await LoanRepayment.findAll({
+        where: { loanId },
+        include: [
+          {
+            model: User,
+            as: 'processor',
+            attributes: ['id', 'firstName', 'lastName', 'email'],
+          },
+        ],
+        order: [['paymentDate', 'DESC']], // Most recent first
+      });
+
+      res.json({
+        success: true,
+        data: repayments,
+        meta: {
+          loanId: parseInt(loanId),
+          totalRepayments: repayments.length,
+          totalAmount: repayments.reduce((sum, rep) => sum + parseFloat(rep.amount), 0),
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching loan repayments:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching loan repayments',
+        error: error.message,
+      });
+    }
+  },
+
   // ===== LOAN LIFECYCLE MANAGEMENT =====
   
   async rolloverLoan(req, res) {

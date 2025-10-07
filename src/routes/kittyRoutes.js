@@ -1,6 +1,6 @@
 import express from 'express';
 import kittyController from '../controllers/kittyController.js';
-import { authenticate, authorize } from '../middleware/authMiddleware.js';
+import { authenticate } from '../middleware/authMiddleware.js';
 import { body, param, query } from 'express-validator';
 import { handleValidationErrors } from '../middleware/validationMiddleware.js';
 
@@ -15,6 +15,37 @@ const router = express.Router();
 
 // Apply authentication middleware to all routes
 router.use(authenticate);
+
+// GET route for fetching loan repayments
+router.get('/loans/:loanId/repayments', [
+  param('loanId')
+    .isInt({ min: 1 })
+    .withMessage('Loan ID must be a positive integer'),
+  handleValidationErrors,
+], kittyController.getLoanRepayments);
+
+// POST route for creating repayments
+router.post('/loans/:loanId/repayments', [
+  param('loanId')
+    .isInt({ min: 1 })
+    .withMessage('Loan ID must be a positive integer'),
+  body('amount')
+    .isFloat({ min: 0.01 })
+    .withMessage('Amount must be greater than 0'),
+  body('paymentMethod')
+    .optional()
+    .isIn(['CASH', 'MOBILE_MONEY', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'])
+    .withMessage('Invalid payment method'),
+  body('referenceNumber')
+    .optional()
+    .isLength({ max: 100 })
+    .withMessage('Reference number must be less than 100 characters'),
+  body('notes')
+    .optional()
+    .isLength({ max: 1000 })
+    .withMessage('Notes must be less than 1000 characters'),
+  handleValidationErrors,
+], kittyController.recordRepayment);
 
 // ===== KITTY CONFIGURATION ROUTES =====
 
@@ -447,6 +478,67 @@ router.get('/loans/:loanId', [
 /**
  * @swagger
  * /api/v1/kitty/loans/{loanId}/repayments:
+ *   get:
+ *     summary: Get all repayments for a loan
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           description: The loan ID (database primary key)
+ *     responses:
+ *       200:
+ *         description: Loan repayments retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:
+ *                         type: integer
+ *                       loanId:
+ *                         type: integer
+ *                       amount:
+ *                         type: number
+ *                       principalPortion:
+ *                         type: number
+ *                       interestPortion:
+ *                         type: number
+ *                       paymentDate:
+ *                         type: string
+ *                         format: date-time
+ *                       paymentMethod:
+ *                         type: string
+ *                       referenceNumber:
+ *                         type: string
+ *                       status:
+ *                         type: string
+ *                       processor:
+ *                         type: object
+ *                 meta:
+ *                   type: object
+ *                   properties:
+ *                     loanId:
+ *                       type: integer
+ *                     totalRepayments:
+ *                       type: integer
+ *                     totalAmount:
+ *                       type: number
+ *       404:
+ *         description: Loan not found
+ *       500:
+ *         description: Internal server error
  *   post:
  *     summary: Record a loan repayment
  *     tags: [Kitty Management]
