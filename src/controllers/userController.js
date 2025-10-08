@@ -171,6 +171,21 @@ export const updateUser = async (req, res) => {
 
     logger.info(`User updated: ${user.email} by ${req.user.email}`);
 
+    // Emit real-time user update event
+    if (req.io) {
+      req.io.emit('user-updated', {
+        type: 'user-update',
+        userId: user.id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        timestamp: new Date().toISOString(),
+        updatedBy: req.user.firstName + ' ' + req.user.lastName,
+      });
+    }
+
     res.json({
       success: true,
       message: 'User updated successfully',
@@ -183,13 +198,13 @@ export const updateUser = async (req, res) => {
     if (error.name === 'SequelizeValidationError') {
       const validationErrors = error.errors.map(err => ({
         path: err.path,
-        message: err.message
+        message: err.message,
       }));
       
       return res.status(400).json({
         success: false,
         message: 'Validation failed',
-        errors: validationErrors
+        errors: validationErrors,
       });
     }
     
@@ -207,7 +222,7 @@ export const updateUser = async (req, res) => {
       return res.status(400).json({
         success: false,
         message,
-        errors: [{ path: field, message }]
+        errors: [{ path: field, message }],
       });
     }
     

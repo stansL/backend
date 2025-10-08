@@ -260,6 +260,19 @@ const transactionController = {
 
       logger.info(`Transaction created: ${transactionId} by user ${req.user.id}`);
 
+      // Emit real-time transaction created event
+      if (req.io) {
+        req.io.emit('transaction-created', {
+          type: 'transaction',
+          transactionId,
+          userId: req.body.userId,
+          amount: parseFloat(req.body.amount),
+          category: createdTransaction.transactionType.category,
+          timestamp: new Date().toISOString(),
+          createdBy: req.user.firstName + ' ' + req.user.lastName,
+        });
+      }
+
       res.status(201).json({
         success: true,
         message: 'Transaction created successfully',

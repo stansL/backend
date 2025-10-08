@@ -322,6 +322,18 @@ const kittyController = {
         });
       }
 
+      // Emit real-time update via Socket.IO
+      const io = req.app.get('socketio');
+      if (io) {
+        io.emit('config-updated', {
+          type: 'kitty-config',
+          config,
+          changedFields,
+          updatedBy: req.user?.email,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       res.status(200).json({
         success: true,
         message: 'Structured kitty configuration updated successfully',
@@ -979,6 +991,20 @@ const kittyController = {
         updatedBy: req.user.id,
       });
 
+      // Emit real-time member status update event
+      if (req.io) {
+        req.io.emit('member-status-updated', {
+          type: 'member-update',
+          userId: memberStatus.userId,
+          isEligible,
+          blockReason,
+          blockedUntil,
+          lastPaymentBehavior,
+          timestamp: new Date().toISOString(),
+          updatedBy: req.user.firstName + ' ' + req.user.lastName,
+        });
+      }
+
       res.json({
         success: true,
         message: 'Member eligibility updated successfully',
@@ -1138,6 +1164,17 @@ const kittyController = {
           { model: User, as: 'disburser', attributes: ['id', 'firstName', 'lastName'] },
         ],
       });
+
+      // Emit real-time update via Socket.IO
+      const io = req.app.get('socketio');
+      if (io) {
+        io.emit('loan-updated', {
+          type: 'loan-created',
+          loan: createdLoan,
+          createdBy: req.user?.email,
+          timestamp: new Date().toISOString(),
+        });
+      }
 
       res.status(201).json({
         success: true,
@@ -1432,6 +1469,21 @@ const kittyController = {
         ],
       });
 
+      // Emit real-time payment event
+      if (req.io) {
+        req.io.emit('payment-recorded', {
+          type: 'payment',
+          loanId: loan.id,
+          loan: updatedLoan,
+          repayment: updatedLoan.repayments[0],
+          allocation,
+          amount: parseFloat(amount),
+          paymentMethod,
+          timestamp: new Date().toISOString(),
+          processedBy: req.user.firstName + ' ' + req.user.lastName,
+        });
+      }
+
       res.json({
         success: true,
         message: 'Payment recorded successfully',
@@ -1566,6 +1618,20 @@ const kittyController = {
       });
 
       await transaction.commit();
+
+      // Emit real-time rollover event
+      if (req.io) {
+        req.io.emit('loan-rolled-over', {
+          type: 'loan-rollover',
+          loanId: loan.loanId,
+          remainingPrincipal,
+          newInterestAmount,
+          newDueDate,
+          rolloverCount: loan.rolloverCount + 1,
+          timestamp: new Date().toISOString(),
+          processedBy: req.user.firstName + ' ' + req.user.lastName,
+        });
+      }
 
       res.json({
         success: true,
