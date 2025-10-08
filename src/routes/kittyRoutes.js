@@ -157,6 +157,508 @@ router.put('/config', [
   handleValidationErrors,
 ], kittyController.updateKittyConfig);
 
+// ===== STRUCTURED CONFIGURATION ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/config/structured:
+ *   get:
+ *     summary: Get structured kitty configuration
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Structured configuration retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Structured kitty configuration retrieved successfully"
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     loanSettings:
+ *                       type: object
+ *                       properties:
+ *                         totalCap:
+ *                           type: number
+ *                           format: decimal
+ *                           example: 500000.00
+ *                         currentInterestRate:
+ *                           type: number
+ *                           format: decimal
+ *                           example: 0.025
+ *                         minLoanAmount:
+ *                           type: number
+ *                           format: decimal
+ *                           example: 1000.00
+ *                         maxLoanAmount:
+ *                           type: number
+ *                           format: decimal
+ *                           example: 50000.00
+ *                         defaultLoanDurationDays:
+ *                           type: integer
+ *                           example: 30
+ *                     businessRules:
+ *                       type: object
+ *                       properties:
+ *                         gracePeriodDays:
+ *                           type: integer
+ *                           example: 3
+ *                         defaultBlockDurationMonths:
+ *                           type: integer
+ *                           example: 6
+ *                         maxActiveLoans:
+ *                           type: integer
+ *                           example: 3
+ *                         lateFeePercentage:
+ *                           type: number
+ *                           format: decimal
+ *                           example: 5.00
+ *                         allowEarlyRepayment:
+ *                           type: boolean
+ *                           example: true
+ *                         allowPartialPayments:
+ *                           type: boolean
+ *                           example: true
+ *                         requireGuarantor:
+ *                           type: boolean
+ *                           example: false
+ *                         autoRollover:
+ *                           type: boolean
+ *                           example: false
+ *                     paymentMethods:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           id:
+ *                             type: integer
+ *                           name:
+ *                             type: string
+ *                           enabled:
+ *                             type: boolean
+ *                     notificationSettings:
+ *                       type: object
+ *                       properties:
+ *                         emailNotifications:
+ *                           type: boolean
+ *                           example: true
+ *                         smsNotifications:
+ *                           type: boolean
+ *                           example: false
+ *                         reminderDays:
+ *                           type: integer
+ *                           example: 3
+ *                         overdueReminderFrequency:
+ *                           type: string
+ *                           enum: [daily, weekly, monthly]
+ *                           example: "weekly"
+ *                     systemSettings:
+ *                       type: object
+ *                       properties:
+ *                         currency:
+ *                           type: string
+ *                           enum: [KSH, USD, EUR, GBP]
+ *                           example: "KSH"
+ *                         timezone:
+ *                           type: string
+ *                           example: "Africa/Nairobi"
+ *                         dateFormat:
+ *                           type: string
+ *                           enum: [DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD]
+ *                           example: "DD/MM/YYYY"
+ *       404:
+ *         description: Kitty configuration not found
+ *       500:
+ *         description: Internal server error
+ */
+router.get('/config/structured', kittyController.getStructuredKittyConfig);
+
+/**
+ * @swagger
+ * /api/v1/kitty/config/structured:
+ *   put:
+ *     summary: Update structured kitty configuration
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               loanSettings:
+ *                 type: object
+ *                 properties:
+ *                   totalCap:
+ *                     type: number
+ *                     format: decimal
+ *                     example: 500000.00
+ *                   currentInterestRate:
+ *                     type: number
+ *                     format: decimal
+ *                     example: 0.025
+ *                     description: "Interest rate as decimal (0.025 = 2.5%)"
+ *                   minLoanAmount:
+ *                     type: number
+ *                     format: decimal
+ *                     example: 1000.00
+ *                   maxLoanAmount:
+ *                     type: number
+ *                     format: decimal
+ *                     example: 50000.00
+ *                   defaultLoanDurationDays:
+ *                     type: integer
+ *                     example: 30
+ *                     minimum: 1
+ *                     maximum: 365
+ *               businessRules:
+ *                 type: object
+ *                 properties:
+ *                   gracePeriodDays:
+ *                     type: integer
+ *                     example: 3
+ *                     minimum: 0
+ *                     maximum: 30
+ *                   defaultBlockDurationMonths:
+ *                     type: integer
+ *                     example: 6
+ *                     minimum: 1
+ *                     maximum: 60
+ *                   maxActiveLoans:
+ *                     type: integer
+ *                     example: 3
+ *                     minimum: 1
+ *                     maximum: 10
+ *                   lateFeePercentage:
+ *                     type: number
+ *                     format: decimal
+ *                     example: 5.00
+ *                     minimum: 0
+ *                     maximum: 100
+ *                   allowEarlyRepayment:
+ *                     type: boolean
+ *                     example: true
+ *                   allowPartialPayments:
+ *                     type: boolean
+ *                     example: true
+ *                   requireGuarantor:
+ *                     type: boolean
+ *                     example: false
+ *                   autoRollover:
+ *                     type: boolean
+ *                     example: false
+ *     responses:
+ *       200:
+ *         description: Configuration updated successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Structured kitty configuration updated successfully"
+ *                 data:
+ *                   type: object
+ *                   description: "Updated configuration object"
+ *       400:
+ *         description: Invalid input data
+ *       404:
+ *         description: Kitty configuration not found
+ *       500:
+ *         description: Internal server error
+ */
+router.put('/config/structured', kittyController.updateStructuredKittyConfig);
+
+// ===== NOTIFICATION SETTINGS ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/config/notifications:
+ *   get:
+ *     summary: Get notification settings
+ *     tags: [Configuration Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Notification settings retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Notification settings retrieved successfully"
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id:
+ *                       type: integer
+ *                       example: 1
+ *                     emailNotifications:
+ *                       type: boolean
+ *                       example: true
+ *                     smsNotifications:
+ *                       type: boolean
+ *                       example: false
+ *                     reminderDays:
+ *                       type: integer
+ *                       example: 3
+ *                       minimum: 1
+ *                       maximum: 30
+ *                     overdueReminderFrequency:
+ *                       type: string
+ *                       enum: [daily, weekly, monthly]
+ *                       example: "weekly"
+ *                     isActive:
+ *                       type: boolean
+ *                       example: true
+ *                     createdAt:
+ *                       type: string
+ *                       format: date-time
+ *                     updatedAt:
+ *                       type: string
+ *                       format: date-time
+ *       404:
+ *         description: Notification settings not found
+ *       500:
+ *         description: Internal server error
+ */
+router.get('/config/notifications', kittyController.getNotificationSettings);
+
+/**
+ * @swagger
+ * /api/v1/kitty/config/notifications:
+ *   put:
+ *     summary: Update notification settings
+ *     tags: [Configuration Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               emailNotifications:
+ *                 type: boolean
+ *                 example: true
+ *                 description: "Enable or disable email notifications"
+ *               smsNotifications:
+ *                 type: boolean
+ *                 example: false
+ *                 description: "Enable or disable SMS notifications"
+ *               reminderDays:
+ *                 type: integer
+ *                 example: 3
+ *                 minimum: 1
+ *                 maximum: 30
+ *                 description: "Number of days before due date to send reminders"
+ *               overdueReminderFrequency:
+ *                 type: string
+ *                 enum: [daily, weekly, monthly]
+ *                 example: "weekly"
+ *                 description: "Frequency of overdue payment reminders"
+ *           example:
+ *             emailNotifications: true
+ *             smsNotifications: false
+ *             reminderDays: 3
+ *             overdueReminderFrequency: "weekly"
+ *     responses:
+ *       200:
+ *         description: Notification settings updated successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Notification settings updated successfully"
+ *                 data:
+ *                   type: object
+ *                   description: "Updated notification settings object"
+ *       400:
+ *         description: Invalid input data
+ *       404:
+ *         description: Notification settings not found
+ *       500:
+ *         description: Internal server error
+ */
+router.put('/config/notifications', [
+  body('emailNotifications')
+    .optional()
+    .isBoolean()
+    .withMessage('emailNotifications must be a boolean'),
+  body('smsNotifications')
+    .optional()
+    .isBoolean()
+    .withMessage('smsNotifications must be a boolean'),
+  body('reminderDays')
+    .optional()
+    .isInt({ min: 1, max: 30 })
+    .withMessage('reminderDays must be between 1 and 30'),
+  body('overdueReminderFrequency')
+    .optional()
+    .isIn(['daily', 'weekly', 'monthly'])
+    .withMessage('overdueReminderFrequency must be daily, weekly, or monthly'),
+  handleValidationErrors,
+], kittyController.updateNotificationSettings);
+
+// ===== SYSTEM SETTINGS ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/config/system:
+ *   get:
+ *     summary: Get system settings
+ *     tags: [Configuration Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: System settings retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "System settings retrieved successfully"
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id:
+ *                       type: integer
+ *                       example: 1
+ *                     currency:
+ *                       type: string
+ *                       enum: [KSH, USD, EUR, GBP]
+ *                       example: "KSH"
+ *                     timezone:
+ *                       type: string
+ *                       example: "Africa/Nairobi"
+ *                       description: "System timezone identifier"
+ *                     dateFormat:
+ *                       type: string
+ *                       enum: [DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD]
+ *                       example: "DD/MM/YYYY"
+ *                     isActive:
+ *                       type: boolean
+ *                       example: true
+ *                     createdAt:
+ *                       type: string
+ *                       format: date-time
+ *                     updatedAt:
+ *                       type: string
+ *                       format: date-time
+ *       404:
+ *         description: System settings not found
+ *       500:
+ *         description: Internal server error
+ */
+router.get('/config/system', kittyController.getSystemSettings);
+
+/**
+ * @swagger
+ * /api/v1/kitty/config/system:
+ *   put:
+ *     summary: Update system settings
+ *     tags: [Configuration Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               currency:
+ *                 type: string
+ *                 enum: [KSH, USD, EUR, GBP]
+ *                 example: "KSH"
+ *                 description: "Default system currency"
+ *               timezone:
+ *                 type: string
+ *                 example: "Africa/Nairobi"
+ *                 description: "System timezone identifier"
+ *               dateFormat:
+ *                 type: string
+ *                 enum: [DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD]
+ *                 example: "DD/MM/YYYY"
+ *                 description: "Default date display format"
+ *           example:
+ *             currency: "KSH"
+ *             timezone: "Africa/Nairobi"
+ *             dateFormat: "DD/MM/YYYY"
+ *     responses:
+ *       200:
+ *         description: System settings updated successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "System settings updated successfully"
+ *                 data:
+ *                   type: object
+ *                   description: "Updated system settings object"
+ *       400:
+ *         description: Invalid input data
+ *       404:
+ *         description: System settings not found
+ *       500:
+ *         description: Internal server error
+ */
+router.put('/config/system', [
+  body('currency')
+    .optional()
+    .isIn(['KSH', 'USD', 'EUR', 'GBP'])
+    .withMessage('currency must be KSH, USD, EUR, or GBP'),
+  body('timezone')
+    .optional()
+    .isLength({ min: 1, max: 50 })
+    .withMessage('timezone must be between 1 and 50 characters'),
+  body('dateFormat')
+    .optional()
+    .isIn(['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'])
+    .withMessage('dateFormat must be DD/MM/YYYY, MM/DD/YYYY, or YYYY-MM-DD'),
+  handleValidationErrors,
+], kittyController.updateSystemSettings);
+
 // ===== DASHBOARD ROUTES =====
 
 /**

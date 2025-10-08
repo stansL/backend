@@ -27,6 +27,40 @@ const options = {
         description: 'Production server',
       },
     ],
+    tags: [
+      {
+        name: 'Authentication',
+        description: 'User authentication and authorization endpoints',
+      },
+      {
+        name: 'Users',
+        description: 'User profile and account management endpoints',
+      },
+      {
+        name: 'Dashboard',
+        description: 'Dashboard statistics and overview endpoints',  
+      },
+      {
+        name: 'Kitty Management',
+        description: 'Kitty loan management and operations endpoints',
+      },
+      {
+        name: 'Configuration Management',
+        description: 'System and notification configuration endpoints',
+      },
+      {
+        name: 'Transactions',
+        description: 'Financial transaction management endpoints',
+      },
+      {
+        name: 'Statistics',
+        description: 'Statistical reporting and analytics endpoints',
+      },
+      {
+        name: 'Beneficiaries',
+        description: 'Beneficiary management endpoints',
+      },
+    ],
     components: {
       securitySchemes: {
         bearerAuth: {

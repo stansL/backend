@@ -38,16 +38,6 @@ const limiter = rateLimit({
   message: 'Too many requests from this IP, please try again later.',
 });
 
-// Debug middleware to log all requests
-app.use((req, res, next) => {
-  logger.info(`Incoming request: ${req.method} ${req.url}`, {
-    userAgent: req.get('User-Agent'),
-    contentType: req.get('Content-Type'),
-    headers: req.headers,
-  });
-  next();
-});
-
 // Middleware
 app.use(helmet());
 app.use(compression());
@@ -143,16 +133,6 @@ app.get(API_PREFIX, (req, res) => {
   });
 });
 
-// Test route for debugging - no auth required
-app.get(`${API_PREFIX}/test`, (req, res) => {
-  res.json({
-    success: true,
-    message: 'Test endpoint working',
-    timestamp: new Date().toISOString(),
-    env: process.env.NODE_ENV,
-  });
-});
-
 app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/dashboard`, dashboardRoutes);
 app.use(`${API_PREFIX}/users`, userRoutes);
@@ -187,7 +167,7 @@ const PORT = process.env.PORT || 3000;
 // Database connection and server startup
 const startServer = async () => {
   try {
-    // Test database connection
+    // Database connection
     await db.authenticate();
     logger.info('Database connection established successfully.');
 

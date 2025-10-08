@@ -5,6 +5,9 @@ import {
   LoanRepayment, 
   LoanHistory, 
   User,
+  NotificationSettings,
+  SystemSettings,
+  PaymentMode,
 } from '../models/index.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
@@ -86,6 +89,446 @@ const kittyController = {
       res.status(500).json({
         success: false,
         message: 'Error updating kitty configuration',
+        error: error.message,
+      });
+    }
+  },
+
+  // New structured configuration endpoint
+  async getStructuredKittyConfig(req, res) {
+    try {
+      // Import cache service and models dynamically
+      const configCache = (await import('../services/configCache.js')).default;
+
+      
+      // Check cache first for performance
+      const cacheKey = 'structured_config';
+      const cachedConfig = configCache.get(cacheKey);
+      
+      if (cachedConfig) {
+        return res.status(200).json({
+          success: true,
+          message: 'Structured kitty configuration retrieved successfully (cached)',
+          data: cachedConfig,
+        });
+      }
+      
+      // Fetch all configuration data in parallel for optimal performance
+      const [config, notificationSettings, systemSettings, paymentMethods] = await Promise.all([
+        KittyConfig.findOne({
+          where: { isActive: true },
+        }),
+        NotificationSettings.findOne({
+          where: { isActive: true },
+        }),
+        SystemSettings.findOne({
+          where: { isActive: true },
+        }),
+        PaymentMode.findAll({
+          where: { isActive: true },
+          order: [['sortOrder', 'ASC']],
+          attributes: ['id', 'name', 'code', 'description', 'displayColor', 'iconClass'],
+        }),
+      ]);
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // Structure the response with live database values
+      const structuredConfig = {
+        loanSettings: {
+          totalCap: config.totalCap,
+          currentInterestRate: config.currentInterestRate,
+          minLoanAmount: config.minLoanAmount,
+          maxLoanAmount: config.maxLoanAmount,
+          defaultLoanDurationDays: config.defaultLoanDurationDays,
+        },
+        businessRules: {
+          gracePeriodDays: config.gracePeriodDays,
+          defaultBlockDurationMonths: config.defaultBlockDurationMonths,
+          maxActiveLoans: config.maxActiveLoans,
+          lateFeePercentage: config.lateFeePercentage,
+          allowEarlyRepayment: config.allowEarlyRepayment,
+          allowPartialPayments: config.allowPartialPayments,
+          requireGuarantor: config.requireGuarantor,
+          autoRollover: config.autoRollover,
+        },
+        paymentMethods: paymentMethods.map(pm => ({
+          id: pm.id,
+          name: pm.name,
+          code: pm.code,
+          description: pm.description,
+          displayColor: pm.displayColor,
+          iconClass: pm.iconClass,
+          enabled: true, // Since we're only fetching active ones
+        })),
+        notificationSettings: notificationSettings ? {
+          emailNotifications: notificationSettings.emailNotifications,
+          smsNotifications: notificationSettings.smsNotifications,
+          reminderDays: notificationSettings.reminderDays,
+          overdueReminderFrequency: notificationSettings.overdueReminderFrequency,
+        } : {
+          // Fallback values if notification settings don't exist
+          emailNotifications: true,
+          smsNotifications: false,
+          reminderDays: 3,
+          overdueReminderFrequency: 'weekly',
+        },
+        systemSettings: systemSettings ? {
+          currency: systemSettings.currency,
+          timezone: systemSettings.timezone,
+          dateFormat: systemSettings.dateFormat,
+        } : {
+          // Fallback values if system settings don't exist
+          currency: 'KSH',
+          timezone: 'Africa/Nairobi',
+          dateFormat: 'DD/MM/YYYY',
+        },
+      };
+
+      // Cache the structured configuration for future requests
+      configCache.set(cacheKey, structuredConfig);
+
+      res.status(200).json({
+        success: true,
+        message: 'Structured kitty configuration retrieved successfully',
+        data: structuredConfig,
+      });
+    } catch (error) {
+      logger.error('Error fetching structured kitty config:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching structured kitty configuration',
+        error: error.message,
+      });
+    }
+  },
+
+  // Update structured configuration endpoint
+  async updateStructuredKittyConfig(req, res) {
+    try {
+      const { loanSettings, businessRules } = req.body;
+
+      // Enhanced configuration validation
+      const validationErrors = [];
+      
+      if (loanSettings) {
+        if (loanSettings.minLoanAmount && loanSettings.maxLoanAmount) {
+          if (parseFloat(loanSettings.minLoanAmount) >= parseFloat(loanSettings.maxLoanAmount)) {
+            validationErrors.push('Minimum loan amount must be less than maximum loan amount');
+          }
+        }
+        if (loanSettings.currentInterestRate) {
+          if (loanSettings.currentInterestRate < 0 || loanSettings.currentInterestRate > 1) {
+            validationErrors.push('Interest rate must be between 0 and 1 (0% to 100%)');
+          }
+        }
+        if (loanSettings.totalCap && loanSettings.maxLoanAmount) {
+          if (parseFloat(loanSettings.maxLoanAmount) > parseFloat(loanSettings.totalCap)) {
+            validationErrors.push('Maximum loan amount cannot exceed total cap');
+          }
+        }
+      }
+
+      if (businessRules) {
+        if (businessRules.gracePeriodDays && businessRules.gracePeriodDays < 0) {
+          validationErrors.push('Grace period days cannot be negative');
+        }
+        if (businessRules.maxActiveLoans && businessRules.maxActiveLoans < 1) {
+          validationErrors.push('Maximum active loans must be at least 1');
+        }
+        if (businessRules.lateFeePercentage && (businessRules.lateFeePercentage < 0 || businessRules.lateFeePercentage > 100)) {
+          validationErrors.push('Late fee percentage must be between 0 and 100');
+        }
+      }
+
+      if (validationErrors.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Configuration validation failed',
+          errors: validationErrors,
+        });
+      }
+
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Kitty configuration not found',
+        });
+      }
+
+      // Prepare update data from structured input
+      const updateData = {};
+      
+      if (loanSettings) {
+        if (loanSettings.totalCap !== undefined) updateData.totalCap = loanSettings.totalCap;
+        if (loanSettings.currentInterestRate !== undefined) updateData.currentInterestRate = loanSettings.currentInterestRate;
+        if (loanSettings.minLoanAmount !== undefined) updateData.minLoanAmount = loanSettings.minLoanAmount;
+        if (loanSettings.maxLoanAmount !== undefined) updateData.maxLoanAmount = loanSettings.maxLoanAmount;
+        if (loanSettings.defaultLoanDurationDays !== undefined) updateData.defaultLoanDurationDays = loanSettings.defaultLoanDurationDays;
+      }
+
+      if (businessRules) {
+        if (businessRules.gracePeriodDays !== undefined) updateData.gracePeriodDays = businessRules.gracePeriodDays;
+        if (businessRules.defaultBlockDurationMonths !== undefined) updateData.defaultBlockDurationMonths = businessRules.defaultBlockDurationMonths;
+        if (businessRules.maxActiveLoans !== undefined) updateData.maxActiveLoans = businessRules.maxActiveLoans;
+        if (businessRules.lateFeePercentage !== undefined) updateData.lateFeePercentage = businessRules.lateFeePercentage;
+        if (businessRules.allowEarlyRepayment !== undefined) updateData.allowEarlyRepayment = businessRules.allowEarlyRepayment;
+        if (businessRules.allowPartialPayments !== undefined) updateData.allowPartialPayments = businessRules.allowPartialPayments;
+        if (businessRules.requireGuarantor !== undefined) updateData.requireGuarantor = businessRules.requireGuarantor;
+        if (businessRules.autoRollover !== undefined) updateData.autoRollover = businessRules.autoRollover;
+      }
+
+      // Add updatedBy field
+      updateData.updatedBy = req.user?.id || null;
+
+      // Create audit log of changes before updating
+      const originalValues = {};
+      const changedFields = [];
+      
+      Object.keys(updateData).forEach(key => {
+        if (key !== 'updatedBy' && config[key] !== updateData[key]) {
+          originalValues[key] = config[key];
+          changedFields.push({
+            field: key,
+            oldValue: config[key],
+            newValue: updateData[key],
+          });
+        }
+      });
+
+      await config.update(updateData);
+
+      // Invalidate configuration cache after update
+      const configCache = (await import('../services/configCache.js')).default;
+      configCache.invalidate('structured_config');
+
+      // Log configuration changes for audit trail
+      if (changedFields.length > 0) {
+        logger.info('Kitty configuration updated', {
+          userId: req.user?.id,
+          userEmail: req.user?.email,
+          changedFields,
+          timestamp: new Date().toISOString(),
+          action: 'STRUCTURED_CONFIG_UPDATE',
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Structured kitty configuration updated successfully',
+        data: config,
+      });
+    } catch (error) {
+      logger.error('Error updating structured kitty config:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating structured kitty configuration',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== NOTIFICATION SETTINGS MANAGEMENT =====
+
+  async getNotificationSettings(req, res) {
+    try {
+      const settings = await NotificationSettings.findOne({
+        where: { isActive: true },
+      });
+
+      if (!settings) {
+        return res.status(404).json({
+          success: false,
+          message: 'Notification settings not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Notification settings retrieved successfully',
+        data: settings,
+      });
+    } catch (error) {
+      logger.error('Error fetching notification settings:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching notification settings',
+        error: error.message,
+      });
+    }
+  },
+
+  async updateNotificationSettings(req, res) {
+    try {
+      const { emailNotifications, smsNotifications, reminderDays, overdueReminderFrequency } = req.body;
+
+      const settings = await NotificationSettings.findOne({
+        where: { isActive: true },
+      });
+
+      if (!settings) {
+        return res.status(404).json({
+          success: false,
+          message: 'Notification settings not found',
+        });
+      }
+
+      // Prepare update data
+      const updateData = {};
+      if (emailNotifications !== undefined) updateData.emailNotifications = emailNotifications;
+      if (smsNotifications !== undefined) updateData.smsNotifications = smsNotifications;
+      if (reminderDays !== undefined) updateData.reminderDays = reminderDays;
+      if (overdueReminderFrequency !== undefined) updateData.overdueReminderFrequency = overdueReminderFrequency;
+      
+      // Add updatedBy field
+      updateData.updatedBy = req.user?.id || null;
+
+      // Create audit log of changes
+      const changedFields = [];
+      Object.keys(updateData).forEach(key => {
+        if (key !== 'updatedBy' && settings[key] !== updateData[key]) {
+          changedFields.push({
+            field: key,
+            oldValue: settings[key],
+            newValue: updateData[key],
+          });
+        }
+      });
+
+      await settings.update(updateData);
+
+      // Invalidate configuration cache after update
+      const configCache = (await import('../services/configCache.js')).default;
+      configCache.invalidate('structured_config');
+
+      // Log configuration changes for audit trail
+      if (changedFields.length > 0) {
+        logger.info('Notification settings updated', {
+          userId: req.user?.id,
+          userEmail: req.user?.email,
+          changedFields,
+          timestamp: new Date().toISOString(),
+          action: 'NOTIFICATION_SETTINGS_UPDATE',
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Notification settings updated successfully',
+        data: settings,
+      });
+    } catch (error) {
+      logger.error('Error updating notification settings:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating notification settings',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== SYSTEM SETTINGS MANAGEMENT =====
+
+  async getSystemSettings(req, res) {
+    try {
+      const settings = await SystemSettings.findOne({
+        where: { isActive: true },
+      });
+
+      if (!settings) {
+        return res.status(404).json({
+          success: false,
+          message: 'System settings not found',
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'System settings retrieved successfully',
+        data: settings,
+      });
+    } catch (error) {
+      logger.error('Error fetching system settings:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching system settings',
+        error: error.message,
+      });
+    }
+  },
+
+  async updateSystemSettings(req, res) {
+    try {
+      const { currency, timezone, dateFormat } = req.body;
+
+      const settings = await SystemSettings.findOne({
+        where: { isActive: true },
+      });
+
+      if (!settings) {
+        return res.status(404).json({
+          success: false,
+          message: 'System settings not found',
+        });
+      }
+
+      // Prepare update data
+      const updateData = {};
+      if (currency !== undefined) updateData.currency = currency;
+      if (timezone !== undefined) updateData.timezone = timezone;
+      if (dateFormat !== undefined) updateData.dateFormat = dateFormat;
+      
+      // Add updatedBy field
+      updateData.updatedBy = req.user?.id || null;
+
+      // Create audit log of changes
+      const changedFields = [];
+      Object.keys(updateData).forEach(key => {
+        if (key !== 'updatedBy' && settings[key] !== updateData[key]) {
+          changedFields.push({
+            field: key,
+            oldValue: settings[key],
+            newValue: updateData[key],
+          });
+        }
+      });
+
+      await settings.update(updateData);
+
+      // Invalidate configuration cache after update
+      const configCache = (await import('../services/configCache.js')).default;
+      configCache.invalidate('structured_config');
+
+      // Log configuration changes for audit trail
+      if (changedFields.length > 0) {
+        logger.info('System settings updated', {
+          userId: req.user?.id,
+          userEmail: req.user?.email,
+          changedFields,
+          timestamp: new Date().toISOString(),
+          action: 'SYSTEM_SETTINGS_UPDATE',
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'System settings updated successfully',
+        data: settings,
+      });
+    } catch (error) {
+      logger.error('Error updating system settings:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating system settings',
         error: error.message,
       });
     }
@@ -424,7 +867,6 @@ const kittyController = {
         };
 
         const eligibilityScore = member.calculateEligibilityScore(loanData);
-        const baseEligibility = member.calculateEligibility();
 
         // Define helper variables for compatibility
         const hasActiveLoans = activeLoansCount > 0;
@@ -1418,13 +1860,9 @@ const kittyController = {
         group: [sequelize.fn('DATE_FORMAT', sequelize.col('disbursement_date'), '%Y-%m')],
         order: [[sequelize.fn('DATE_FORMAT', sequelize.col('disbursement_date'), '%Y-%m'), 'ASC']],
         raw: true,
-        logging: (sql) => logger.info('Monthly disbursements SQL:', sql),
       });
 
-      logger.info('Monthly disbursements result:', {
-        count: monthlyDisbursements.length,
-        data: monthlyDisbursements.slice(0, 3), // First 3 for brevity
-      });
+
 
       const detailedData = {
         overdueLoans: overdueLoans.map(loan => ({

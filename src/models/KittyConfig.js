@@ -66,6 +66,63 @@ const KittyConfig = sequelize.define('KittyConfig', {
     },
     field: 'default_block_duration_months',
   },
+  // === MISSING LOAN SETTINGS ===
+  minLoanAmount: {
+    type: DataTypes.DECIMAL(12, 2),
+    allowNull: false,
+    defaultValue: 1000,
+    validate: {
+      isDecimal: true,
+      min: 0,
+    },
+    field: 'min_loan_amount',
+  },
+  allowEarlyRepayment: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true,
+    field: 'allow_early_repayment',
+  },
+  allowPartialPayments: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true,
+    field: 'allow_partial_payments',
+  },
+  // === MISSING BUSINESS RULES ===
+  maxActiveLoans: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    defaultValue: 3,
+    validate: {
+      min: 1,
+      max: 10,
+    },
+    field: 'max_active_loans',
+  },
+  lateFeePercentage: {
+    type: DataTypes.DECIMAL(5, 2),
+    allowNull: false,
+    defaultValue: 1.0,
+    validate: {
+      isDecimal: true,
+      min: 0,
+      max: 10,
+    },
+    field: 'late_fee_percentage',
+  },
+  requireGuarantor: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'require_guarantor',
+  },
+  autoRollover: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true,
+    field: 'auto_rollover',
+  },
   isActive: {
     type: DataTypes.BOOLEAN,
     allowNull: false,

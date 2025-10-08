@@ -10,6 +10,8 @@ import PaymentMode from './PaymentMode.js';
 import TransactionType from './TransactionType.js';
 import MemberTransaction from './MemberTransaction.js';
 import KittyConfig from './KittyConfig.js';
+import NotificationSettings from './NotificationSettings.js';
+import SystemSettings from './SystemSettings.js';
 import MemberLoanStatus from './MemberLoanStatus.js';
 import KittyLoan from './KittyLoan.js';
 import LoanRepayment from './LoanRepayment.js';
@@ -74,6 +76,14 @@ const initializeAssociations = () => {
   KittyLoan.hasMany(LoanHistory, { foreignKey: 'loanId', as: 'history' });
   LoanHistory.belongsTo(KittyLoan, { foreignKey: 'loanId', as: 'loan' });
   LoanHistory.belongsTo(User, { foreignKey: 'performedBy', as: 'performer' });
+
+  // NotificationSettings associations
+  NotificationSettings.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+  NotificationSettings.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater' });
+  
+  // SystemSettings associations
+  SystemSettings.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+  SystemSettings.belongsTo(User, { foreignKey: 'updatedBy', as: 'updater' });
 };
 
 // Initialize associations
@@ -92,6 +102,8 @@ const db = {
   TransactionType,
   MemberTransaction,
   KittyConfig,
+  NotificationSettings,
+  SystemSettings,
   MemberLoanStatus,
   KittyLoan,
   LoanRepayment,
@@ -112,6 +124,8 @@ export {
   TransactionType,
   MemberTransaction,
   KittyConfig,
+  NotificationSettings,
+  SystemSettings,
   MemberLoanStatus,
   KittyLoan,
   LoanRepayment,

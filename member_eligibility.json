@@ -1,0 +1,8 @@
+{
+  "userId": 10,
+  "isEligible": true,
+  "blockReason": null,
+  "blockedUntil": null,
+  "lastPaymentBehavior": "EXCELLENT",
+  "notes": "Initial setup for testing configuration integration"
+}
