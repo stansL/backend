@@ -314,13 +314,19 @@ router.put('/members/:userId/eligibility', [
     .isBoolean()
     .withMessage('isEligible must be a boolean'),
   body('blockReason')
-    .optional()
-    .isIn(['DEFAULT', 'MANUAL_ADMIN', 'LATE_PAYMENT', 'OTHER'])
-    .withMessage('Invalid block reason'),
+    .optional({ nullable: true })
+    .custom((value) => {
+      if (value === null || value === undefined) return true;
+      if (['DEFAULT', 'MANUAL_ADMIN', 'LATE_PAYMENT', 'OTHER'].includes(value)) return true;
+      throw new Error('Invalid block reason');
+    }),
   body('blockedUntil')
-    .optional()
-    .isISO8601()
-    .withMessage('blockedUntil must be a valid date'),
+    .optional({ nullable: true })
+    .custom((value) => {
+      if (value === null || value === undefined) return true;
+      if (new Date(value).toString() !== 'Invalid Date') return true;
+      throw new Error('blockedUntil must be a valid date');
+    }),
   body('lastPaymentBehavior')
     .optional()
     .isIn(['EXCELLENT', 'GOOD', 'AVERAGE', 'POOR', 'DEFAULTED'])

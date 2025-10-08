@@ -253,15 +253,17 @@ const kittyController = {
       const { count, rows } = await MemberLoanStatus.findAndCountAll({
         where: whereClause,
         include: [
-          { model: User, as: 'user', attributes: ['id', 'firstName', 'lastName', 'email'] },
+          { model: User, as: 'user', attributes: ['id', 'firstName', 'lastName', 'email', 'phoneNumber', 'nationalId'] },
         ],
         limit: parseInt(limit),
         offset: parseInt(offset),
         order: [['updatedAt', 'DESC']],
       });
 
-      // Add active loan status for each member
+      // Add comprehensive loan status for each member
       const memberIds = rows.map(row => row.userId);
+      
+      // Get active loans count
       const activeLoansCount = await KittyLoan.findAll({
         where: {
           userId: { [Op.in]: memberIds },
@@ -272,18 +274,217 @@ const kittyController = {
         raw: true,
       });
 
+      // Get defaulted loans count
+      const defaultedLoansCount = await KittyLoan.findAll({
+        where: {
+          userId: { [Op.in]: memberIds },
+          status: 'DEFAULTED',
+        },
+        attributes: ['userId', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        group: ['userId'],
+        raw: true,
+      });
+
+      // Get overdue loans (active loans past due date)
+      const overdueLoansCount = await KittyLoan.findAll({
+        where: {
+          userId: { [Op.in]: memberIds },
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+          currentDueDate: { [Op.lt]: new Date() },
+        },
+        attributes: ['userId', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        group: ['userId'],
+        raw: true,
+      });
+
+      // Get total borrowed amount per member
+      const totalBorrowedAmounts = await KittyLoan.findAll({
+        where: {
+          userId: { [Op.in]: memberIds },
+        },
+        attributes: [
+          'userId',
+          [sequelize.fn('SUM', sequelize.col('principal_amount')), 'totalBorrowed'],
+        ],
+        group: ['userId'],
+        raw: true,
+      });
+
+      // Get last loan activity (most recent disbursement) per member
+      const lastLoanActivity = await KittyLoan.findAll({
+        where: {
+          userId: { [Op.in]: memberIds },
+        },
+        attributes: [
+          'userId',
+          [sequelize.fn('MAX', sequelize.col('disbursement_date')), 'lastLoanDate'],
+          [sequelize.fn('MAX', sequelize.col('completion_date')), 'lastCompletionDate'],
+        ],
+        group: ['userId'],
+        raw: true,
+      });
+
+      // Get last repayment activity per member
+      const lastRepaymentActivity = await LoanRepayment.findAll({
+        where: {
+          userId: { [Op.in]: memberIds },
+        },
+        attributes: [
+          'userId',
+          [sequelize.fn('MAX', sequelize.col('payment_date')), 'lastRepaymentDate'],
+        ],
+        group: ['userId'],
+        raw: true,
+      });
+
+      // Create lookup maps
       const activeLoanMap = activeLoansCount.reduce((acc, item) => {
         acc[item.userId] = parseInt(item.count);
         return acc;
       }, {});
 
-      const membersWithStatus = rows.map(member => ({
-        ...member.toJSON(),
-        hasActiveLoan: (activeLoanMap[member.userId] || 0) > 0,
-        isCurrentlyBlocked: member.isCurrentlyBlocked(),
-        actualEligibility: member.calculateEligibility() && !activeLoanMap[member.userId],
-        daysUntilUnblocked: member.getDaysUntilUnblocked(),
-      }));
+      const defaultedLoanMap = defaultedLoansCount.reduce((acc, item) => {
+        acc[item.userId] = parseInt(item.count);
+        return acc;
+      }, {});
+
+      const overdueLoanMap = overdueLoansCount.reduce((acc, item) => {
+        acc[item.userId] = parseInt(item.count);
+        return acc;
+      }, {});
+
+      const totalBorrowedMap = totalBorrowedAmounts.reduce((acc, item) => {
+        acc[item.userId] = parseFloat(item.totalBorrowed) || 0;
+        return acc;
+      }, {});
+
+      // Create lookup maps for activity data
+      const loanActivityMap = lastLoanActivity.reduce((acc, item) => {
+        acc[item.userId] = {
+          lastLoanDate: item.lastLoanDate,
+          lastCompletionDate: item.lastCompletionDate,
+        };
+        return acc;
+      }, {});
+
+      const repaymentActivityMap = lastRepaymentActivity.reduce((acc, item) => {
+        acc[item.userId] = item.lastRepaymentDate;
+        return acc;
+      }, {});
+
+      const membersWithStatus = rows.map(member => {
+        const activeLoansCount = activeLoanMap[member.userId] || 0;
+        const overdueLoansCount = overdueLoanMap[member.userId] || 0;
+        const defaultedLoansCount = defaultedLoanMap[member.userId] || 0;
+        const totalBorrowed = totalBorrowedMap[member.userId] || 0;
+
+        // Calculate last activity
+        const loanActivity = loanActivityMap[member.userId];
+        const lastRepaymentDate = repaymentActivityMap[member.userId];
+        
+        let lastActivityDate = null;
+        let lastActivityType = null;
+        
+        const candidateDates = [];
+        
+        if (loanActivity?.lastLoanDate) {
+          candidateDates.push({
+            date: new Date(loanActivity.lastLoanDate),
+            type: 'LOAN_DISBURSEMENT',
+          });
+        }
+        
+        if (loanActivity?.lastCompletionDate) {
+          candidateDates.push({
+            date: new Date(loanActivity.lastCompletionDate),
+            type: 'LOAN_COMPLETION',
+          });
+        }
+        
+        if (lastRepaymentDate) {
+          candidateDates.push({
+            date: new Date(lastRepaymentDate),
+            type: 'REPAYMENT',
+          });
+        }
+        
+        if (candidateDates.length > 0) {
+          const mostRecent = candidateDates.reduce((latest, current) => 
+            current.date > latest.date ? current : latest,
+          );
+          lastActivityDate = mostRecent.date;
+          lastActivityType = mostRecent.type;
+        }
+
+        // Calculate enhanced eligibility using new scoring system
+        const loanData = {
+          activeLoansCount,
+          overdueLoansCount,
+          defaultedLoansCount,
+        };
+
+        const eligibilityScore = member.calculateEligibilityScore(loanData);
+        const baseEligibility = member.calculateEligibility();
+
+        // Define helper variables for compatibility
+        const hasActiveLoans = activeLoansCount > 0;
+        const actualEligibility = eligibilityScore.isEligible;
+
+        // Calculate repayment rate based on payment behavior and loan performance
+        let repaymentRate = null;
+        
+        // Only calculate repayment rate for members who have actually taken loans
+        if (member.totalLoansTaken > 0) {
+          repaymentRate = 100; // Start with perfect rate
+          
+          if (overdueLoansCount > 0) {
+            repaymentRate = Math.max(30, 100 - (overdueLoansCount * 20));
+          } else {
+            switch (member.lastPaymentBehavior) {
+            case 'DEFAULTED':
+              repaymentRate = 0;
+              break;
+            case 'POOR':
+              repaymentRate = 60;
+              break;
+            case 'AVERAGE':
+              repaymentRate = 75;
+              break;
+            case 'GOOD':
+              repaymentRate = 85;
+              break;
+            case 'EXCELLENT':
+              repaymentRate = 100;
+              break;
+            default:
+              repaymentRate = 80;
+            }
+          }
+        }
+        // For members with no loan history, repaymentRate remains null
+
+        return {
+          ...member.toJSON(),
+          // Legacy fields (maintain compatibility)
+          hasActiveLoan: hasActiveLoans,
+          isCurrentlyBlocked: member.isCurrentlyBlocked(),
+          actualEligibility,
+          daysUntilUnblocked: member.getDaysUntilUnblocked(),
+          // New enhanced fields
+          active_loans_count: activeLoansCount,
+          overdue_loans_count: overdueLoansCount,
+          defaulted_loans_count: defaultedLoansCount,
+          total_borrowed: totalBorrowed,
+          repayment_rate: repaymentRate,
+          // Activity tracking data
+          last_activity_date: lastActivityDate,
+          last_activity_type: lastActivityType,
+          // Enhanced eligibility data
+          eligibility_score: eligibilityScore.score,
+          eligibility_level: eligibilityScore.level,
+          eligibility_reasons: eligibilityScore.reasons,
+        };
+      });
 
       res.json({
         success: true,
@@ -1113,15 +1314,33 @@ const kittyController = {
     try {
       const { startDate, endDate, reportType = 'summary' } = req.query;
 
-      const dateFilter = {};
-      if (startDate) dateFilter[Op.gte] = new Date(startDate);
-      if (endDate) dateFilter[Op.lte] = new Date(endDate);
+      logger.info('=== KITTY REPORTS WITH WORKING DATE FILTER ===');
+      logger.info('Query params:', { startDate, endDate, reportType });
 
-      const whereClause = Object.keys(dateFilter).length > 0 
-        ? { disbursementDate: dateFilter }
-        : {};
+      // Create date filter using the WORKING method
+      let dateFilter = {};
+      let whereClause = {};
+      
+      if (startDate && endDate) {
+        const start = new Date(startDate);
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        
+        dateFilter = {
+          [Op.gte]: start,
+          [Op.lte]: end,
+        };
+        
+        whereClause = {
+          disbursementDate: dateFilter,
+        };
+        
+        logger.info('Date filter created:', { start, end, dateFilter });
+      }
 
-      // Get comprehensive loan statistics
+      logger.info('Using whereClause:', whereClause);
+
+      // Get comprehensive loan statistics with WORKING date filter
       const [
         totalLoansInPeriod,
         totalDisbursedAmount,
@@ -1141,11 +1360,82 @@ const kittyController = {
         }) || 0,
         KittyLoan.count({ where: { ...whereClause, status: 'COMPLETED' } }),
         KittyLoan.count({ where: { ...whereClause, status: 'DEFAULTED' } }),
-        KittyLoan.count({ where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] } }),
+        KittyLoan.count({ where: { status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] } } }),
       ]);
 
-      const detailedData = {};
-      
+      logger.info('Summary stats calculated:', {
+        totalLoansInPeriod,
+        totalDisbursedAmount,
+        totalRepaidAmount,
+        completedLoans,
+        defaultedLoans,
+        activeLoans,
+      });
+
+      // Get overdue loans for all report types
+      const overdueLoans = await KittyLoan.findAll({
+        where: {
+          status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+          currentDueDate: { [Op.lt]: new Date() },
+        },
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
+        ],
+        order: [['currentDueDate', 'ASC']],
+        limit: 50,
+      });
+
+      // Get recent payments for collections report  
+      const recentPayments = await LoanRepayment.findAll({
+        where: Object.keys(dateFilter).length > 0
+          ? { paymentDate: dateFilter }
+          : {
+            paymentDate: {
+              [Op.gte]: new Date(new Date().setDate(new Date().getDate() - 30)),
+            },
+          },
+        include: [
+          {
+            model: KittyLoan,
+            as: 'loan',
+            include: [
+              { model: User, as: 'borrower', attributes: ['firstName', 'lastName'] },
+            ],
+          },
+        ],
+        order: [['paymentDate', 'DESC']],
+        limit: 100,
+      });
+
+      // Get monthly disbursement data with WORKING date filter
+      const monthlyDisbursements = await KittyLoan.findAll({
+        attributes: [
+          [sequelize.fn('DATE_FORMAT', sequelize.col('disbursement_date'), '%Y-%m'), 'month'],
+          [sequelize.fn('COUNT', sequelize.col('id')), 'loanCount'],
+          [sequelize.fn('SUM', sequelize.col('principal_amount')), 'totalAmount'],
+        ],
+        where: whereClause,
+        group: [sequelize.fn('DATE_FORMAT', sequelize.col('disbursement_date'), '%Y-%m')],
+        order: [[sequelize.fn('DATE_FORMAT', sequelize.col('disbursement_date'), '%Y-%m'), 'ASC']],
+        raw: true,
+        logging: (sql) => logger.info('Monthly disbursements SQL:', sql),
+      });
+
+      logger.info('Monthly disbursements result:', {
+        count: monthlyDisbursements.length,
+        data: monthlyDisbursements.slice(0, 3), // First 3 for brevity
+      });
+
+      const detailedData = {
+        overdueLoans: overdueLoans.map(loan => ({
+          ...loan.toJSON(),
+          daysOverdue: loan.getDaysOverdue ? loan.getDaysOverdue() : 
+            Math.floor((new Date() - new Date(loan.currentDueDate)) / (1000 * 60 * 60 * 24)),
+        })),
+        recentPayments: recentPayments.map(payment => payment.toJSON()),
+        monthlyDisbursements,
+      };
+
       if (reportType === 'detailed') {
         // Get member-wise statistics
         const memberStats = await KittyLoan.findAll({
@@ -1153,9 +1443,9 @@ const kittyController = {
           attributes: [
             'userId',
             [sequelize.fn('COUNT', sequelize.col('KittyLoan.id')), 'totalLoans'],
-            [sequelize.fn('SUM', sequelize.col('principal_amount')), 'totalBorrowed'],
-            [sequelize.fn('SUM', sequelize.col('total_paid')), 'totalRepaid'],
-            [sequelize.fn('AVG', sequelize.col('principal_amount')), 'avgLoanAmount'],
+            [sequelize.fn('SUM', sequelize.col('principalAmount')), 'totalBorrowed'],
+            [sequelize.fn('SUM', sequelize.col('totalPaid')), 'totalRepaid'],
+            [sequelize.fn('AVG', sequelize.col('principalAmount')), 'avgLoanAmount'],
           ],
           include: [
             { model: User, as: 'borrower', attributes: ['firstName', 'lastName', 'email'] },
@@ -1188,7 +1478,7 @@ const kittyController = {
           ...detailedData,
         },
         filters: {
-          startDate: startDate || null,
+          startDate: startDate || null,  
           endDate: endDate || null,
           reportType,
         },

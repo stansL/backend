@@ -109,10 +109,90 @@ MemberLoanStatus.prototype.getDaysUntilUnblocked = function() {
 };
 
 MemberLoanStatus.prototype.calculateEligibility = function() {
-  // Basic eligibility logic - can be enhanced
+  // Enhanced eligibility logic
   if (this.isCurrentlyBlocked()) return false;
   if (this.lastPaymentBehavior === 'DEFAULTED') return false;
+  
+  // Additional checks for poor payment behavior
+  if (this.lastPaymentBehavior === 'POOR' && this.totalLoansTaken > 2) {
+    return false; // Poor behavior with multiple loans = ineligible
+  }
+  
   return this.isEligible;
+};
+
+MemberLoanStatus.prototype.calculateEligibilityScore = function(loanData = {}) {
+  let score = 100; // Start with perfect score
+  const reasons = [];
+  
+  // Factor 1: Block status
+  if (this.isCurrentlyBlocked()) {
+    score = 0;
+    reasons.push('Currently blocked');
+    return { score, reasons, level: 'INELIGIBLE' };
+  }
+  
+  // Factor 2: Payment behavior
+  switch (this.lastPaymentBehavior) {
+  case 'DEFAULTED':
+    score = 0;
+    reasons.push('Has defaulted loans');
+    return { score, reasons, level: 'INELIGIBLE' };
+  case 'POOR':
+    score -= 30;
+    reasons.push('Poor payment history');
+    break;
+  case 'AVERAGE':
+    score -= 15;
+    reasons.push('Average payment history');
+    break;
+  case 'GOOD':
+    score -= 5;
+    break;
+  case 'EXCELLENT':
+    // No deduction
+    break;
+  }
+  
+  // Factor 3: Active loans (from passed data)
+  const activeLoans = loanData.activeLoansCount || 0;
+  if (activeLoans > 2) {
+    score -= 25;
+    reasons.push('Too many active loans');
+  } else if (activeLoans > 1) {
+    score -= 10;
+    reasons.push('Multiple active loans');
+  }
+  
+  // Factor 4: Overdue loans
+  const overdueLoans = loanData.overdueLoansCount || 0;
+  if (overdueLoans > 0) {
+    score -= 40;
+    reasons.push(`${overdueLoans} overdue loan(s)`);
+  }
+  
+  // Factor 5: Loan history
+  if (this.totalLoansTaken === 0) {
+    score -= 10; // New borrower penalty
+    reasons.push('New borrower');
+  } else if (this.totalLoansTaken > 5) {
+    score += 5; // Experience bonus
+  }
+  
+  // Determine level
+  let level;
+  if (score >= 90) level = 'EXCELLENT';
+  else if (score >= 75) level = 'GOOD';
+  else if (score >= 60) level = 'AVERAGE';
+  else if (score >= 40) level = 'POOR';
+  else level = 'INELIGIBLE';
+  
+  return {
+    score: Math.max(0, Math.min(100, score)),
+    reasons,
+    level,
+    isEligible: score >= 60 && level !== 'INELIGIBLE',
+  };
 };
 
 export default MemberLoanStatus;
