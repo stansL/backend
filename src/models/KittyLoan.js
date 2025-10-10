@@ -103,7 +103,7 @@ const KittyLoan = sequelize.define('KittyLoan', {
     field: 'current_due_date',
   },
   status: {
-    type: DataTypes.ENUM('ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'COMPLETED', 'DEFAULTED', 'WRITTEN_OFF'),
+    type: DataTypes.ENUM('ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'PENDING_DEFAULT', 'COMPLETED', 'DEFAULTED', 'WRITTEN_OFF'),
     allowNull: false,
     defaultValue: 'ACTIVE',
   },
@@ -153,6 +153,13 @@ const KittyLoan = sequelize.define('KittyLoan', {
   notes: {
     type: DataTypes.TEXT,
     allowNull: true,
+  },
+  exemptFromAutoDefault: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'exempt_from_auto_default',
+    comment: 'If true, loan is excluded from automated defaulting',
   },
   metadata: {
     type: DataTypes.JSON,

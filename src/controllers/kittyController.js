@@ -156,6 +156,7 @@ const kittyController = {
           allowPartialPayments: config.allowPartialPayments,
           requireGuarantor: config.requireGuarantor,
           autoRollover: config.autoRollover,
+          autoDefault: config.autoDefault,
         },
         paymentMethods: paymentMethods.map(pm => ({
           id: pm.id,
@@ -285,6 +286,7 @@ const kittyController = {
         if (businessRules.allowPartialPayments !== undefined) updateData.allowPartialPayments = businessRules.allowPartialPayments;
         if (businessRules.requireGuarantor !== undefined) updateData.requireGuarantor = businessRules.requireGuarantor;
         if (businessRules.autoRollover !== undefined) updateData.autoRollover = businessRules.autoRollover;
+        if (businessRules.autoDefault !== undefined) updateData.autoDefault = businessRules.autoDefault;
       }
 
       // Add updatedBy field
@@ -2134,6 +2136,541 @@ const kittyController = {
       res.status(500).json({
         success: false,
         message: 'Error fetching payment modes',
+        error: error.message,
+      });
+    }
+  },
+
+  // ===== AUTO-DEFAULT MANAGEMENT =====
+
+  /**
+   * Manually trigger auto-default check (admin only)
+   * POST /api/v1/kitty/auto-default/trigger
+   */
+  async triggerAutoDefault(req, res) {
+    try {
+      const loanScheduler = (await import('../services/loanScheduler.js')).default;
+      
+      logger.info(`Manual auto-default trigger by user ${req.user.id}`);
+      
+      // Run async without blocking response
+      loanScheduler.triggerManualRun().catch(error => {
+        logger.error('Error in manual auto-default trigger:', error);
+      });
+
+      res.json({
+        success: true,
+        message: 'Auto-default check triggered successfully',
+        note: 'Process is running in the background',
+      });
+    } catch (error) {
+      logger.error('Error triggering auto-default:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error triggering auto-default check',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Get auto-default scheduler stats
+   * GET /api/v1/kitty/auto-default/stats
+   */
+  async getAutoDefaultStats(req, res) {
+    try {
+      const loanScheduler = (await import('../services/loanScheduler.js')).default;
+      const stats = await loanScheduler.getStats(); // Now async
+
+      res.json({
+        success: true,
+        data: stats,
+      });
+    } catch (error) {
+      logger.error('Error fetching auto-default stats:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching auto-default statistics',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Get loans pending manual review
+   * GET /api/v1/kitty/auto-default/pending-review
+   */
+  async getPendingDefaultLoans(req, res) {
+    try {
+      const pendingLoans = await KittyLoan.findAll({
+        where: { status: 'PENDING_DEFAULT' },
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
+        ],
+        order: [['currentDueDate', 'ASC']],
+      });
+
+      res.json({
+        success: true,
+        count: pendingLoans.length,
+        data: pendingLoans,
+      });
+    } catch (error) {
+      logger.error('Error fetching pending default loans:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching pending default loans',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Approve pending default (admin confirms auto-default)
+   * POST /api/v1/kitty/loans/:loanId/approve-default
+   */
+  async approvePendingDefault(req, res) {
+    const transaction = await sequelize.transaction({
+      isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
+    });
+
+    try {
+      const { loanId } = req.params;
+      const { notes } = req.body;
+
+      const loan = await KittyLoan.findByPk(loanId, {
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
+
+      if (!loan) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      if (loan.status !== 'PENDING_DEFAULT') {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Loan is not in pending default status',
+        });
+      }
+
+      const config = await KittyConfig.findOne({
+        where: { isActive: true },
+        transaction,
+      });
+
+      const blockUntilDate = new Date();
+      blockUntilDate.setMonth(blockUntilDate.getMonth() + config.defaultBlockDurationMonths);
+
+      // Update loan to DEFAULTED
+      await loan.update({
+        status: 'DEFAULTED',
+        defaultDate: new Date(),
+      }, { transaction });
+
+      // Update member status
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId: loan.userId },
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
+
+      if (memberStatus) {
+        await memberStatus.update({
+          isEligible: false,
+          blockedUntil: blockUntilDate,
+          blockReason: 'DEFAULT',
+          lastPaymentBehavior: 'DEFAULTED',
+          totalDefaults: memberStatus.totalDefaults + 1,
+          lastDefaultDate: new Date(),
+          notes: `Admin approved auto-default. ${notes || ''}`,
+          updatedBy: req.user.id,
+        }, { transaction });
+      }
+
+      // Log history
+      await LoanHistory.logDefault(loan.id, loan.getTotalOutstanding(), req.user.id, {
+        reason: 'AUTO_DEFAULT_APPROVED',
+        notes: notes || 'Admin approved pending default',
+        blockUntilDate,
+        outstandingPrincipal: loan.outstandingPrincipal,
+        outstandingInterest: loan.outstandingInterest,
+      }, transaction);
+
+      await transaction.commit();
+
+      res.json({
+        success: true,
+        message: 'Loan default approved',
+        data: {
+          loanId: loan.loanId,
+          status: 'DEFAULTED',
+          blockUntilDate,
+        },
+      });
+    } catch (error) {
+      await transaction.rollback();
+      logger.error('Error approving pending default:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error approving pending default',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Reject pending default (grant extension or cancel)
+   * POST /api/v1/kitty/loans/:loanId/reject-default
+   */
+  async rejectPendingDefault(req, res) {
+    const transaction = await sequelize.transaction({
+      isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
+    });
+
+    try {
+      const { loanId } = req.params;
+      const { reason, newDueDate, notes } = req.body;
+
+      const loan = await KittyLoan.findByPk(loanId, {
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
+
+      if (!loan) {
+        await transaction.rollback();
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      if (loan.status !== 'PENDING_DEFAULT') {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: 'Loan is not in pending default status',
+        });
+      }
+
+      // Update loan back to previous status
+      const updateData = {
+        status: loan.outstandingPrincipal > 0 && loan.totalPaid > 0 ? 'PARTIALLY_PAID' : 'ACTIVE',
+      };
+
+      // If new due date provided, update it
+      if (newDueDate) {
+        updateData.currentDueDate = new Date(newDueDate);
+      }
+
+      await loan.update(updateData, { transaction });
+
+      // Log history
+      await LoanHistory.create({
+        loanId: loan.id,
+        action: 'DEFAULT_REJECTED',
+        description: `Admin rejected auto-default: ${reason || 'No reason provided'}`,
+        amountInvolved: 0,
+        performedBy: req.user.id,
+        metadata: {
+          reason,
+          newDueDate: newDueDate || null,
+          notes,
+          previousStatus: 'PENDING_DEFAULT',
+          newStatus: updateData.status,
+        },
+      }, { transaction });
+
+      await transaction.commit();
+
+      res.json({
+        success: true,
+        message: 'Pending default rejected',
+        data: {
+          loanId: loan.loanId,
+          status: updateData.status,
+          newDueDate: updateData.currentDueDate || loan.currentDueDate,
+        },
+      });
+    } catch (error) {
+      await transaction.rollback();
+      logger.error('Error rejecting pending default:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error rejecting pending default',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Toggle exemption from auto-default for a member
+   * PUT /api/v1/kitty/members/:userId/auto-default-exemption
+   */
+  async toggleMemberAutoDefaultExemption(req, res) {
+    try {
+      const { userId } = req.params;
+      const { exempt, reason } = req.body;
+
+      let memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+      });
+
+      if (!memberStatus) {
+        memberStatus = await MemberLoanStatus.create({
+          userId,
+          exemptFromAutoDefault: exempt,
+          notes: `Auto-default exemption: ${reason || 'No reason provided'}`,
+          updatedBy: req.user.id,
+        });
+      } else {
+        await memberStatus.update({
+          exemptFromAutoDefault: exempt,
+          notes: `${memberStatus.notes || ''}\nAuto-default exemption ${exempt ? 'enabled' : 'disabled'}: ${reason || 'No reason provided'}`,
+          updatedBy: req.user.id,
+        });
+      }
+
+      res.json({
+        success: true,
+        message: `Member ${exempt ? 'exempted from' : 'included in'} auto-default process`,
+        data: {
+          userId,
+          exemptFromAutoDefault: memberStatus.exemptFromAutoDefault,
+        },
+      });
+    } catch (error) {
+      logger.error('Error toggling auto-default exemption:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating auto-default exemption',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Toggle exemption from auto-default for a specific loan
+   * PUT /api/v1/kitty/loans/:loanId/auto-default-exemption
+   */
+  async toggleLoanAutoDefaultExemption(req, res) {
+    try {
+      const { loanId } = req.params;
+      const { exempt, reason } = req.body;
+
+      const loan = await KittyLoan.findByPk(loanId);
+
+      if (!loan) {
+        return res.status(404).json({
+          success: false,
+          message: 'Loan not found',
+        });
+      }
+
+      const oldNotes = loan.notes || '';
+      await loan.update({
+        exemptFromAutoDefault: exempt,
+        notes: `${oldNotes}\nAuto-default exemption ${exempt ? 'enabled' : 'disabled'}: ${reason || 'No reason provided'}`,
+      });
+
+      // Log in history
+      await LoanHistory.create({
+        loanId: loan.id,
+        action: 'EXEMPTION_UPDATED',
+        description: `Auto-default exemption ${exempt ? 'enabled' : 'disabled'}`,
+        amountInvolved: 0,
+        performedBy: req.user.id,
+        metadata: {
+          exempt,
+          reason,
+        },
+      });
+
+      res.json({
+        success: true,
+        message: `Loan ${exempt ? 'exempted from' : 'included in'} auto-default process`,
+        data: {
+          loanId: loan.loanId,
+          exemptFromAutoDefault: loan.exemptFromAutoDefault,
+        },
+      });
+    } catch (error) {
+      logger.error('Error toggling loan auto-default exemption:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error updating loan auto-default exemption',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Get auto-default analytics report
+   * GET /api/v1/kitty/reports/auto-default
+   */
+  async getAutoDefaultReports(req, res) {
+    try {
+      const { startDate, endDate } = req.query;
+
+      // Set default date range if not provided
+      const start = startDate ? new Date(startDate) : new Date(new Date().getFullYear(), 0, 1);
+      const end = endDate ? new Date(endDate) : new Date();
+
+      // Get auto-default metrics
+      const autoDefaultedLoans = await KittyLoan.findAll({
+        where: {
+          status: 'DEFAULTED',
+          defaultDate: {
+            [Op.between]: [start, end],
+          },
+        },
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName'] },
+        ],
+      });
+
+      // Get manually reviewed loans (extensions/rollovers granted instead of defaulting)
+      // These are loans that were rolled over in the date range
+      const manualReviewLoans = await KittyLoan.count({
+        where: {
+          rolloverCount: {
+            [Op.gt]: 0,
+          },
+          updatedAt: {
+            [Op.between]: [start, end],
+          },
+        },
+      });
+
+      // Get extension grants (loans that were PENDING_DEFAULT but got rollover)
+      const extensionLoans = await KittyLoan.findAll({
+        where: {
+          rolloverCount: {
+            [Op.gt]: 0,
+          },
+          updatedAt: {
+            [Op.between]: [start, end],
+          },
+        },
+      });
+
+      // Get currently pending defaults
+      const pendingDefaults = await KittyLoan.findAll({
+        where: { status: 'PENDING_DEFAULT' },
+        include: [
+          { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName'] },
+        ],
+        order: [['currentDueDate', 'ASC']],
+      });
+
+      // Calculate metrics
+      const totalAutoDefaulted = autoDefaultedLoans.length;
+      const totalAutoDefaultAmount = autoDefaultedLoans.reduce((sum, loan) => sum + parseFloat(loan.totalAmountDue || 0), 0);
+
+      const totalExtensions = extensionLoans.length;
+      const totalExtensionAmount = extensionLoans.reduce((sum, loan) => sum + parseFloat(loan.totalAmountDue || 0), 0);
+
+      // Calculate average days overdue for defaulted loans
+      const avgDaysOverdue = autoDefaultedLoans.length > 0
+        ? autoDefaultedLoans.reduce((sum, loan) => {
+          const dueDate = new Date(loan.currentDueDate);
+          const defaultDate = new Date(loan.defaultDate);
+          const daysOverdue = Math.floor((defaultDate - dueDate) / (1000 * 60 * 60 * 24));
+          return sum + daysOverdue;
+        }, 0) / autoDefaultedLoans.length
+        : 0;
+
+      // Get recovery rate (loans that were defaulted but later paid)
+      const recoveredLoans = await KittyLoan.count({
+        where: {
+          status: 'COMPLETED',
+          defaultDate: {
+            [Op.not]: null,
+          },
+        },
+      });
+      const recoveryRate = totalAutoDefaulted > 0 ? (recoveredLoans / totalAutoDefaulted) * 100 : 0;
+
+      // Get exempted members count
+      const exemptedMembers = await MemberLoanStatus.count({
+        where: { exemptFromAutoDefault: true },
+      });
+
+      const exemptedLoans = await KittyLoan.count({
+        where: { exemptFromAutoDefault: true },
+      });
+
+      // Pending review summary
+      const pendingReviewSummary = {
+        count: pendingDefaults.length,
+        totalOutstanding: pendingDefaults.reduce((sum, loan) => sum + parseFloat(loan.totalAmountDue || 0), 0),
+        oldestPending: pendingDefaults.length > 0
+          ? Math.floor((new Date() - new Date(pendingDefaults[0].currentDueDate)) / (1000 * 60 * 60 * 24))
+          : 0,
+        approachingDeadline: pendingDefaults.filter(loan => {
+          const dueDate = new Date(loan.currentDueDate);
+          const now = new Date();
+          const daysOverdue = Math.floor((now - dueDate) / (1000 * 60 * 60 * 24));
+          const gracePeriod = 3; // TODO: Get from config
+          return daysOverdue >= gracePeriod - 1;
+        }).length,
+      };
+
+      // Timeline data (monthly breakdown)
+      const timeline = [];
+      const currentDate = new Date(start);
+      while (currentDate <= end) {
+        const monthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
+        const monthEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
+
+        const monthAutoDefaulted = await KittyLoan.count({
+          where: {
+            status: 'DEFAULTED',
+            defaultDate: {
+              [Op.between]: [monthStart, monthEnd],
+            },
+          },
+        });
+
+        timeline.push({
+          month: `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`,
+          autoDefaulted: monthAutoDefaulted,
+          manualReview: 0, // Placeholder - would need more complex tracking
+        });
+
+        currentDate.setMonth(currentDate.getMonth() + 1);
+      }
+
+      res.json({
+        success: true,
+        data: {
+          metrics: {
+            totalAutoDefaulted,
+            totalAutoDefaultAmount,
+            totalManualReview: manualReviewLoans,
+            totalManualReviewAmount: 0, // Placeholder
+            totalExtensions,
+            totalExtensionAmount,
+            avgDaysOverdue: Math.round(avgDaysOverdue * 10) / 10,
+            recoveryRate: Math.round(recoveryRate * 10) / 10,
+            exemptedMembers,
+            exemptedLoans,
+          },
+          pendingReview: pendingReviewSummary,
+          timeline,
+          recentDefaults: autoDefaultedLoans.slice(0, 10),
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching auto-default reports:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching auto-default reports',
         error: error.message,
       });
     }

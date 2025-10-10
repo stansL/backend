@@ -969,6 +969,16 @@ const options = {
               description: 'How long to block defaulters (months)',
               example: 6,
             },
+            auto_rollover: {
+              type: 'boolean',
+              description: 'Allow automatic rollover of loans',
+              example: true,
+            },
+            auto_default: {
+              type: 'boolean',
+              description: 'Enable automated defaulting of overdue loans',
+              example: false,
+            },
             is_active: {
               type: 'boolean',
               description: 'Whether configuration is active',

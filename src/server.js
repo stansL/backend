@@ -18,6 +18,7 @@ import statsRoutes from './routes/statsRoutes.js';
 import beneficiaryRoutes from './routes/beneficiaryRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
 import kittyRoutes from './routes/kittyRoutes.js';
+import loanScheduler from './services/loanScheduler.js';
 
 // Load environment variables
 dotenv.config();
@@ -181,6 +182,10 @@ const startServer = async () => {
     await db.sync({ alter: false });
     logger.info('Database synchronized successfully.');
 
+    // Start loan scheduler
+    loanScheduler.start();
+    logger.info('✅ Loan scheduler initialized');
+
     // Start server
     server.listen(PORT, () => {
       logger.info(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
@@ -207,6 +212,7 @@ process.on('unhandledRejection', (reason, promise) => {
 // Graceful shutdown
 process.on('SIGTERM', () => {
   logger.info('SIGTERM received, shutting down gracefully');
+  loanScheduler.stop();
   server.close(() => {
     logger.info('Process terminated');
     process.exit(0);

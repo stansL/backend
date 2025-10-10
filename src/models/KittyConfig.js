@@ -123,6 +123,12 @@ const KittyConfig = sequelize.define('KittyConfig', {
     defaultValue: true,
     field: 'auto_rollover',
   },
+  autoDefault: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'auto_default',
+  },
   isActive: {
     type: DataTypes.BOOLEAN,
     allowNull: false,

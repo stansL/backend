@@ -1,10 +1,13 @@
 import express from 'express';
 import kittyController from '../controllers/kittyController.js';
-import { authenticate } from '../middleware/authMiddleware.js';
+import { authenticate, authorize } from '../middleware/authMiddleware.js';
 import { body, param, query } from 'express-validator';
 import { handleValidationErrors } from '../middleware/validationMiddleware.js';
 
 const router = express.Router();
+
+// Middleware shortcuts
+const adminOnly = authorize('admin');
 
 /**
  * @swagger
@@ -286,6 +289,9 @@ router.put('/config', [
  *                         autoRollover:
  *                           type: boolean
  *                           example: false
+ *                         autoDefault:
+ *                           type: boolean
+ *                           example: false
  *                     paymentMethods:
  *                       type: array
  *                       items:
@@ -408,6 +414,9 @@ router.get('/config/structured', kittyController.getStructuredKittyConfig);
  *                     type: boolean
  *                     example: false
  *                   autoRollover:
+ *                     type: boolean
+ *                     example: false
+ *                   autoDefault:
  *                     type: boolean
  *                     example: false
  *     responses:
@@ -1354,5 +1363,211 @@ router.get('/reports', [
     .withMessage('Report type must be summary or detailed'),
   handleValidationErrors,
 ], kittyController.getKittyReports);
+
+/**
+ * @swagger
+ * /api/v1/kitty/reports/auto-default:
+ *   get:
+ *     summary: Get auto-default analytics and reports
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: startDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: endDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *     responses:
+ *       200:
+ *         description: Auto-default reports generated successfully
+ */
+router.get('/reports/auto-default', [
+  query('startDate')
+    .optional()
+    .isISO8601()
+    .withMessage('Start date must be a valid date'),
+  query('endDate')
+    .optional()
+    .isISO8601()
+    .withMessage('End date must be a valid date'),
+  handleValidationErrors,
+], kittyController.getAutoDefaultReports);
+
+// ===== AUTO-DEFAULT MANAGEMENT ROUTES =====
+
+/**
+ * @swagger
+ * /api/v1/kitty/auto-default/trigger:
+ *   post:
+ *     summary: Manually trigger auto-default check (Admin only)
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Auto-default check triggered successfully
+ *       500:
+ *         description: Server error
+ */
+router.post('/auto-default/trigger', adminOnly, kittyController.triggerAutoDefault);
+
+/**
+ * @swagger
+ * /api/v1/kitty/auto-default/stats:
+ *   get:
+ *     summary: Get auto-default scheduler statistics
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Statistics retrieved successfully
+ */
+router.get('/auto-default/stats', adminOnly, kittyController.getAutoDefaultStats);
+
+/**
+ * @swagger
+ * /api/v1/kitty/auto-default/pending-review:
+ *   get:
+ *     summary: Get loans pending manual review for default
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Pending loans retrieved successfully
+ */
+router.get('/auto-default/pending-review', adminOnly, kittyController.getPendingDefaultLoans);
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}/approve-default:
+ *   post:
+ *     summary: Approve pending default (admin confirms auto-default)
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Default approved successfully
+ */
+router.post('/loans/:loanId/approve-default', adminOnly, kittyController.approvePendingDefault);
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}/reject-default:
+ *   post:
+ *     summary: Reject pending default (grant extension)
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               reason:
+ *                 type: string
+ *               newDueDate:
+ *                 type: string
+ *                 format: date
+ *               notes:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Default rejected successfully
+ */
+router.post('/loans/:loanId/reject-default', adminOnly, kittyController.rejectPendingDefault);
+
+/**
+ * @swagger
+ * /api/v1/kitty/members/{userId}/auto-default-exemption:
+ *   put:
+ *     summary: Toggle member exemption from auto-default
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - exempt
+ *             properties:
+ *               exempt:
+ *                 type: boolean
+ *               reason:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Exemption updated successfully
+ */
+router.put('/members/:userId/auto-default-exemption', adminOnly, kittyController.toggleMemberAutoDefaultExemption);
+
+/**
+ * @swagger
+ * /api/v1/kitty/loans/{loanId}/auto-default-exemption:
+ *   put:
+ *     summary: Toggle loan exemption from auto-default
+ *     tags: [Kitty - Auto-Default]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: loanId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - exempt
+ *             properties:
+ *               exempt:
+ *                 type: boolean
+ *               reason:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Exemption updated successfully
+ */
+router.put('/loans/:loanId/auto-default-exemption', adminOnly, kittyController.toggleLoanAutoDefaultExemption);
 
 export default router;

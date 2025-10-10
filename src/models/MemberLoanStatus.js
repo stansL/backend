@@ -62,6 +62,13 @@ const MemberLoanStatus = sequelize.define('MemberLoanStatus', {
     allowNull: true,
     field: 'last_default_date',
   },
+  exemptFromAutoDefault: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'exempt_from_auto_default',
+    comment: 'If true, member is excluded from automated defaulting',
+  },
   notes: {
     type: DataTypes.TEXT,
     allowNull: true,
