@@ -1421,7 +1421,9 @@ const kittyController = {
   // ===== LOAN REPAYMENT MANAGEMENT =====
   
   async recordRepayment(req, res) {
-    const transaction = await sequelize.transaction();
+    const transaction = await sequelize.transaction({
+      isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
+    });
     
     try {
       const { loanId } = req.params;
@@ -1432,8 +1434,11 @@ const kittyController = {
         notes,
       } = req.body;
 
-      // 1. Validate loan exists and is active
-      const loan = await KittyLoan.findByPk(loanId, { transaction });
+      // 1. Validate loan exists and is active (with lock for update)
+      const loan = await KittyLoan.findByPk(loanId, {
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
 
       if (!loan) {
         await transaction.rollback();
@@ -1520,6 +1525,7 @@ const kittyController = {
         const memberStatus = await MemberLoanStatus.findOne({
           where: { userId: loan.userId },
           transaction,
+          lock: Transaction.LOCK.UPDATE,
         });
 
         if (memberStatus && memberStatus.lastPaymentBehavior !== 'EXCELLENT') {
@@ -1532,14 +1538,14 @@ const kittyController = {
         await LoanHistory.logCompletion(loan.id, req.user.id, {
           finalPayment: amount,
           repaymentId,
-        });
+        }, transaction);
       } else {
         // Log payment
         await LoanHistory.logPayment(loan.id, amount, req.user.id, {
           allocation,
           repaymentId,
           paymentMethod,
-        });
+        }, transaction);
       }
 
       await transaction.commit();
@@ -1643,14 +1649,19 @@ const kittyController = {
   // ===== LOAN LIFECYCLE MANAGEMENT =====
   
   async rolloverLoan(req, res) {
-    const transaction = await sequelize.transaction();
+    const transaction = await sequelize.transaction({
+      isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
+    });
     
     try {
       const { loanId } = req.params;
       const { notes } = req.body;
 
       // 1. Validate loan
-      const loan = await KittyLoan.findByPk(loanId, { transaction });
+      const loan = await KittyLoan.findByPk(loanId, {
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
 
       if (!loan) {
         await transaction.rollback();
@@ -1706,7 +1717,7 @@ const kittyController = {
         newDueDate,
         rolloverCount: loan.rolloverCount + 1,
         notes,
-      });
+      }, transaction);
 
       await transaction.commit();
 
@@ -1747,14 +1758,19 @@ const kittyController = {
   },
 
   async markLoanAsDefault(req, res) {
-    const transaction = await sequelize.transaction();
+    const transaction = await sequelize.transaction({
+      isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
+    });
     
     try {
       const { loanId } = req.params;
       const { reason, notes } = req.body;
 
       // 1. Validate loan
-      const loan = await KittyLoan.findByPk(loanId, { transaction });
+      const loan = await KittyLoan.findByPk(loanId, {
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
 
       if (!loan) {
         await transaction.rollback();
@@ -1801,6 +1817,7 @@ const kittyController = {
       const memberStatus = await MemberLoanStatus.findOne({
         where: { userId: loan.userId },
         transaction,
+        lock: Transaction.LOCK.UPDATE,
       });
 
       if (memberStatus) {
@@ -1823,7 +1840,7 @@ const kittyController = {
         outstandingPrincipal: loan.outstandingPrincipal,
         outstandingInterest: loan.outstandingInterest,
         notes,
-      });
+      }, transaction);
 
       await transaction.commit();
 

@@ -69,7 +69,7 @@ const LoanHistory = sequelize.define('LoanHistory', {
 });
 
 // Static methods for creating history entries
-LoanHistory.logAction = async function(loanId, action, description, performedBy, amountInvolved = null, metadata = null) {
+LoanHistory.logAction = async function(loanId, action, description, performedBy, amountInvolved = null, metadata = null, transaction = null) {
   return await this.create({
     loanId,
     action,
@@ -77,10 +77,10 @@ LoanHistory.logAction = async function(loanId, action, description, performedBy,
     performedBy,
     amountInvolved,
     metadata,
-  });
+  }, { transaction });
 };
 
-LoanHistory.logLoanCreation = async function(loanId, amount, performedBy, metadata = null) {
+LoanHistory.logLoanCreation = async function(loanId, amount, performedBy, metadata = null, transaction = null) {
   return await this.logAction(
     loanId,
     'CREATED',
@@ -88,10 +88,11 @@ LoanHistory.logLoanCreation = async function(loanId, amount, performedBy, metada
     performedBy,
     amount,
     metadata,
+    transaction,
   );
 };
 
-LoanHistory.logDisbursement = async function(loanId, amount, performedBy, metadata = null) {
+LoanHistory.logDisbursement = async function(loanId, amount, performedBy, metadata = null, transaction = null) {
   return await this.logAction(
     loanId,
     'DISBURSED',
@@ -99,10 +100,11 @@ LoanHistory.logDisbursement = async function(loanId, amount, performedBy, metada
     performedBy,
     amount,
     metadata,
+    transaction,
   );
 };
 
-LoanHistory.logPayment = async function(loanId, amount, performedBy, metadata = null) {
+LoanHistory.logPayment = async function(loanId, amount, performedBy, metadata = null, transaction = null) {
   return await this.logAction(
     loanId,
     'PAYMENT_RECEIVED',
@@ -110,10 +112,11 @@ LoanHistory.logPayment = async function(loanId, amount, performedBy, metadata = 
     performedBy,
     amount,
     metadata,
+    transaction,
   );
 };
 
-LoanHistory.logRollover = async function(loanId, remainingPrincipal, performedBy, metadata = null) {
+LoanHistory.logRollover = async function(loanId, remainingPrincipal, performedBy, metadata = null, transaction = null) {
   return await this.logAction(
     loanId,
     'ROLLED_OVER',
@@ -121,10 +124,11 @@ LoanHistory.logRollover = async function(loanId, remainingPrincipal, performedBy
     performedBy,
     remainingPrincipal,
     metadata,
+    transaction,
   );
 };
 
-LoanHistory.logDefault = async function(loanId, outstandingAmount, performedBy, metadata = null) {
+LoanHistory.logDefault = async function(loanId, outstandingAmount, performedBy, metadata = null, transaction = null) {
   return await this.logAction(
     loanId,
     'DEFAULTED',
@@ -132,10 +136,11 @@ LoanHistory.logDefault = async function(loanId, outstandingAmount, performedBy, 
     performedBy,
     outstandingAmount,
     metadata,
+    transaction,
   );
 };
 
-LoanHistory.logCompletion = async function(loanId, performedBy, metadata = null) {
+LoanHistory.logCompletion = async function(loanId, performedBy, metadata = null, transaction = null) {
   return await this.logAction(
     loanId,
     'COMPLETED',
@@ -143,6 +148,7 @@ LoanHistory.logCompletion = async function(loanId, performedBy, metadata = null)
     performedBy,
     null,
     metadata,
+    transaction,
   );
 };
 
