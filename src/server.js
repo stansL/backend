@@ -72,6 +72,12 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
+// Make Socket.IO available to routes
+app.use((req, res, next) => {
+  req.io = io;
+  next();
+});
+
 // Health check endpoint
 app.get('/health', (req, res) => {
   res.status(200).json({

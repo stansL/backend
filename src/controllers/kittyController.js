@@ -9,7 +9,7 @@ import {
   SystemSettings,
   PaymentMode,
 } from '../models/index.js';
-import { Op } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import sequelize from '../config/database.js';
 import logger from '../config/logger.js';
 
@@ -1022,168 +1022,259 @@ const kittyController = {
 
   // ===== LOAN MANAGEMENT =====
   
+  /**
+   * Create a new loan with optimized transaction handling
+   * Uses 3-phase architecture:
+   * 1. Validation (no locks)
+   * 2. Atomic creation (minimal lock time with performance indexes)
+   * 3. Async logging (outside transaction)
+   */
   async createLoan(req, res) {
-    const transaction = await sequelize.transaction();
+    const startTime = Date.now();
     
     try {
+      // Phase 1: Validation (no database locks)
       const {
-        userId,
-        principalAmount,
+        user_id: userId,
+        principal_amount: principalAmount,
+        disbursement_date: requestedDisbursementDate,
+        disbursement_method: disbursementMethod,
         notes,
       } = req.body;
 
-      // 1. Validate member eligibility
-      const memberStatus = await MemberLoanStatus.findOne({
-        where: { userId },
-        transaction,
-      });
-
-      if (!memberStatus) {
-        await transaction.rollback();
-        return res.status(404).json({
-          success: false,
-          message: 'Member loan status not found',
-        });
-      }
-
-      if (!memberStatus.calculateEligibility() || memberStatus.isCurrentlyBlocked()) {
-        await transaction.rollback();
-        return res.status(400).json({
-          success: false,
-          message: 'Member is not eligible for a loan',
-        });
-      }
-
-      // 2. Check for active loans
-      const activeLoans = await KittyLoan.count({
-        where: {
-          userId,
-          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
-        },
-        transaction,
-      });
-
-      if (activeLoans > 0) {
-        await transaction.rollback();
-        return res.status(400).json({
-          success: false,
-          message: 'Member already has an active loan',
-        });
-      }
-
-      // 3. Get kitty configuration
+      // Get kitty configuration (read-only, no lock)
       const config = await KittyConfig.findOne({
         where: { isActive: true },
-        transaction,
       });
 
       if (!config) {
-        await transaction.rollback();
         return res.status(404).json({
           success: false,
           message: 'Kitty configuration not found',
         });
       }
 
-      // 4. Validate loan amount
+      // Validate loan amount against config
       if (principalAmount > config.maxLoanAmount) {
-        await transaction.rollback();
         return res.status(400).json({
           success: false,
           message: `Loan amount cannot exceed ${config.maxLoanAmount}`,
         });
       }
 
-      // 5. Check available funds
-      const totalOutstanding = await KittyLoan.sum('outstandingPrincipal', {
-        where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
-        transaction,
-      }) || 0;
-
-      const availableFunds = parseFloat(config.totalCap) - parseFloat(totalOutstanding);
+      // Validate disbursement date
+      const disbursementDate = requestedDisbursementDate ? new Date(requestedDisbursementDate) : new Date();
+      const today = new Date();
+      today.setHours(23, 59, 59, 999);
       
-      if (principalAmount > availableFunds) {
-        await transaction.rollback();
+      if (disbursementDate > today) {
         return res.status(400).json({
           success: false,
-          message: `Insufficient funds in kitty. Available: ${availableFunds}`,
+          message: 'Disbursement date cannot be in the future',
         });
       }
 
-      // 6. Calculate loan details
+      // Calculate loan terms
       const interestAmount = parseFloat(principalAmount) * parseFloat(config.currentInterestRate);
       const totalAmountDue = parseFloat(principalAmount) + interestAmount;
-      const disbursementDate = new Date();
       const dueDate = new Date(disbursementDate.getTime() + (config.defaultLoanDurationDays * 24 * 60 * 60 * 1000));
 
-      // 7. Create loan
-      const loanId = KittyLoan.generateLoanId();
-      const loan = await KittyLoan.create({
-        loanId,
-        userId,
-        principalAmount,
-        interestRate: config.currentInterestRate,
-        interestAmount,
-        totalAmountDue,
-        outstandingPrincipal: principalAmount,
-        outstandingInterest: interestAmount,
-        disbursementDate,
-        dueDate,
-        currentDueDate: dueDate,
-        disbursedBy: req.user.id,
-        approvedBy: req.user.id,
-        notes,
-      }, { transaction });
+      // Phase 2: Atomic transaction (minimal lock time)
+      const transaction = await sequelize.transaction({
+        isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
+      });
 
-      // 8. Update member loan statistics
-      await memberStatus.update({
-        totalLoansTaken: memberStatus.totalLoansTaken + 1,
-      }, { transaction });
+      let loan, createdLoanId;
 
-      // 9. Create loan history entry
-      await LoanHistory.logLoanCreation(
-        loan.id,
-        principalAmount,
-        req.user.id,
-        { loanId, userId },
-      );
+      try {
+        // Check member status with lock
+        const memberStatus = await MemberLoanStatus.findOne({
+          where: { userId },
+          lock: Transaction.LOCK.UPDATE,
+          transaction,
+        });
 
-      await LoanHistory.logDisbursement(
-        loan.id,
-        principalAmount,
-        req.user.id,
-        { method: 'SYSTEM', notes },
-      );
+        if (!memberStatus) {
+          await transaction.rollback();
+          return res.status(404).json({
+            success: false,
+            message: 'Member loan status not found',
+          });
+        }
 
-      await transaction.commit();
+        // Check if member is blocked
+        if (memberStatus.blockedUntil && new Date() < new Date(memberStatus.blockedUntil)) {
+          await transaction.rollback();
+          return res.status(400).json({
+            success: false,
+            message: `Member is blocked until ${memberStatus.blockedUntil}`,
+          });
+        }
 
-      // Fetch the created loan with associations
-      const createdLoan = await KittyLoan.findByPk(loan.id, {
+        // Check for active loans (uses idx_kitty_loans_user_status index)
+        const activeLoanCount = await KittyLoan.count({
+          where: {
+            userId,
+            status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+          },
+          transaction,
+        });
+
+        if (activeLoanCount > 0) {
+          await transaction.rollback();
+          return res.status(400).json({
+            success: false,
+            message: 'Member already has an active loan',
+          });
+        }
+
+        // Check available funds (uses idx_kitty_loans_status_outstanding index)
+        const totalOutstanding = await KittyLoan.sum('outstandingPrincipal', {
+          where: {
+            status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+          },
+          transaction,
+        }) || 0;
+
+        const availableFunds = parseFloat(config.totalCap) - parseFloat(totalOutstanding);
+        
+        if (principalAmount > availableFunds) {
+          await transaction.rollback();
+          return res.status(400).json({
+            success: false,
+            message: `Insufficient funds in kitty. Available: ${availableFunds.toFixed(2)}`,
+          });
+        }
+
+        // Create loan record
+        const loanId = KittyLoan.generateLoanId();
+        loan = await KittyLoan.create({
+          loanId,
+          userId,
+          principalAmount,
+          interestRate: config.currentInterestRate,
+          interestAmount,
+          totalAmountDue,
+          outstandingPrincipal: principalAmount,
+          outstandingInterest: interestAmount,
+          disbursementDate,
+          dueDate,
+          currentDueDate: dueDate,
+          disbursedBy: req.user.id,
+          approvedBy: req.user.id,
+          notes,
+          metadata: disbursementMethod ? { disbursementMethod } : null,
+        }, { transaction });
+
+        createdLoanId = loan.id;
+
+        // Update member statistics
+        await memberStatus.update({
+          totalLoansTaken: (memberStatus.totalLoansTaken || 0) + 1,
+        }, { transaction });
+
+        // Commit transaction (releases all locks)
+        await transaction.commit();
+
+        logger.info('Loan created successfully', {
+          loanId: loan.loanId,
+          userId,
+          principalAmount,
+          transactionTime: Date.now() - startTime,
+        });
+
+      } catch (transactionError) {
+        await transaction.rollback();
+        throw transactionError;
+      }
+
+      // Phase 3: Post-transaction operations (async, no locks held)
+      
+      // Fetch full loan details with associations
+      const createdLoan = await KittyLoan.findByPk(createdLoanId, {
         include: [
           { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
           { model: User, as: 'disburser', attributes: ['id', 'firstName', 'lastName'] },
         ],
       });
 
-      // Emit real-time update via Socket.IO
-      const io = req.app.get('socketio');
-      if (io) {
-        io.emit('loan-updated', {
-          type: 'loan-created',
-          loan: createdLoan,
-          createdBy: req.user?.email,
-          timestamp: new Date().toISOString(),
-        });
-      }
+      // Async: Create loan history entries (separate transactions)
+      setImmediate(async () => {
+        try {
+          await LoanHistory.logLoanCreation(
+            createdLoanId,
+            principalAmount,
+            req.user.id,
+            { loanId: loan.loanId, userId },
+          );
 
+          await LoanHistory.logDisbursement(
+            createdLoanId,
+            principalAmount,
+            req.user.id,
+            { method: disbursementMethod || 'SYSTEM', notes },
+          );
+
+          logger.info('Loan history logged', { loanId: loan.loanId });
+        } catch (historyError) {
+          logger.error('Failed to log loan history:', {
+            error: historyError.message,
+            loanId: loan.loanId,
+          });
+        }
+      });
+
+      // Async: Emit Socket.IO event
+      setImmediate(() => {
+        try {
+          const io = req.app.get('socketio');
+          if (io) {
+            io.emit('loan-updated', {
+              type: 'loan-created',
+              loan: createdLoan,
+              createdBy: req.user?.email,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        } catch (socketError) {
+          logger.error('Failed to emit Socket.IO event:', socketError);
+        }
+      });
+
+      // Return success response
       res.status(201).json({
         success: true,
         message: 'Loan created successfully',
         data: createdLoan,
+        metadata: {
+          processingTime: Date.now() - startTime,
+        },
       });
+
     } catch (error) {
-      await transaction.rollback();
-      logger.error('Error creating loan:', error);
+      logger.error('Error creating loan:', {
+        error: error.message,
+        stack: error.stack,
+        userId: req.body.user_id,
+      });
+      
+      // Handle specific database errors
+      if (error.name === 'SequelizeTimeoutError' || error.message.includes('Lock wait timeout')) {
+        return res.status(503).json({
+          success: false,
+          message: 'Service temporarily unavailable due to high load',
+          error: 'Please try again in a moment',
+        });
+      }
+      
+      if (error.name === 'SequelizeDeadlockError') {
+        return res.status(503).json({
+          success: false,
+          message: 'Transaction conflict detected',
+          error: 'Please try again',
+        });
+      }
+      
       res.status(500).json({
         success: false,
         message: 'Error creating loan',
@@ -1992,6 +2083,40 @@ const kittyController = {
       res.status(500).json({
         success: false,
         message: 'Error generating kitty reports',
+        error: error.message,
+      });
+    }
+  },
+
+  /**
+   * Get all active payment modes
+   * GET /api/v1/kitty/payment-modes
+   */
+  getPaymentModes: async (req, res) => {
+    try {
+      const PaymentMode = (await import('../models/PaymentMode.js')).default;
+
+      const paymentModes = await PaymentMode.findAll({
+        where: {
+          isActive: true,
+        },
+        order: [
+          ['sortOrder', 'ASC'],
+          ['name', 'ASC'],
+        ],
+        attributes: ['id', 'name', 'code', 'description', 'displayColor', 'iconClass'],
+      });
+
+      res.status(200).json({
+        success: true,
+        message: 'Payment modes retrieved successfully',
+        data: paymentModes,
+      });
+    } catch (error) {
+      logger.error('Error fetching payment modes:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching payment modes',
         error: error.message,
       });
     }

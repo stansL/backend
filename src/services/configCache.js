@@ -67,7 +67,7 @@ class ConfigurationCache {
     let activeEntries = 0;
     let expiredEntries = 0;
 
-    for (const [key, value] of this.cache.entries()) {
+    for (const [value] of this.cache.entries()) {
       if (now > value.expiresAt) {
         expiredEntries++;
       } else {

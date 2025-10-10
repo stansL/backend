@@ -34,8 +34,10 @@ router.post('/loans/:loanId/repayments', [
     .withMessage('Amount must be greater than 0'),
   body('paymentMethod')
     .optional()
-    .isIn(['CASH', 'MOBILE_MONEY', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'])
-    .withMessage('Invalid payment method'),
+    .isString()
+    .trim()
+    .isUppercase()
+    .withMessage('Payment method must be a valid payment mode code'),
   body('referenceNumber')
     .optional()
     .isLength({ max: 100 })
@@ -97,6 +99,56 @@ router.post('/loans/:loanId/repayments', [
  *                       example: true
  */
 router.get('/config', kittyController.getKittyConfig);
+
+/**
+ * @swagger
+ * /api/v1/kitty/payment-modes:
+ *   get:
+ *     summary: Get all active payment modes
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Payment modes retrieved successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Payment modes retrieved successfully"
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       id:
+ *                         type: integer
+ *                         example: 1
+ *                       name:
+ *                         type: string
+ *                         example: "Cash"
+ *                       code:
+ *                         type: string
+ *                         example: "CASH"
+ *                       description:
+ *                         type: string
+ *                         example: "Physical cash payment"
+ *                       displayColor:
+ *                         type: string
+ *                         example: "#22c55e"
+ *                       iconClass:
+ *                         type: string
+ *                         example: "pe-7s-cash"
+ *       500:
+ *         description: Server error
+ */
+router.get('/payment-modes', kittyController.getPaymentModes);
 
 /**
  * @swagger
@@ -929,32 +981,79 @@ router.get('/loans', [
  *           schema:
  *             type: object
  *             required:
- *               - userId
- *               - principalAmount
+ *               - user_id
+ *               - principal_amount
  *             properties:
- *               userId:
+ *               user_id:
  *                 type: integer
- *               principalAmount:
+ *                 description: ID of the member taking the loan
+ *                 example: 1
+ *               principal_amount:
  *                 type: number
+ *                 format: decimal
+ *                 description: Loan amount requested
+ *                 example: 50000.00
+ *               disbursement_date:
+ *                 type: string
+ *                 format: date
+ *                 description: Date when loan should be disbursed (defaults to today)
+ *                 example: "2025-01-09"
+ *               disbursement_method:
+ *                 type: string
+ *                 enum: [CASH, BANK_TRANSFER, MOBILE_MONEY, CHEQUE, OTHER]
+ *                 description: Method of disbursement
+ *                 example: "MOBILE_MONEY"
  *               notes:
  *                 type: string
+ *                 description: Additional notes about the loan
+ *                 example: "Emergency medical loan"
  *     responses:
  *       201:
  *         description: Loan created successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 message:
+ *                   type: string
+ *                   example: "Loan created successfully"
+ *                 data:
+ *                   type: object
+ *                   description: Created loan details with borrower information
+ *       400:
+ *         description: Validation error or business rule violation
+ *       404:
+ *         description: Member or configuration not found
+ *       503:
+ *         description: Service temporarily unavailable (high load or transaction conflict)
  */
 router.post('/loans', [
-  body('userId')
+  body('user_id')
     .isInt({ min: 1 })
     .withMessage('User ID must be a positive integer'),
-  body('principalAmount')
+  body('principal_amount')
     .isFloat({ min: 0.01 })
     .withMessage('Principal amount must be greater than 0'),
+  body('disbursement_date')
+    .optional()
+    .isISO8601()
+    .withMessage('Disbursement date must be a valid date'),
+  body('disbursement_method')
+    .optional()
+    .isString()
+    .trim()
+    .isUppercase()
+    .withMessage('Disbursement method must be a valid payment mode code'),
   body('notes')
     .optional()
     .isLength({ max: 1000 })
     .withMessage('Notes must be less than 1000 characters'),
   handleValidationErrors,
-], kittyController.createLoan);
+], kittyController.createLoan); // Unified controller with optimized transaction handling
 
 /**
  * @swagger
