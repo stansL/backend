@@ -2675,6 +2675,897 @@ const kittyController = {
       });
     }
   },
+
+  // Get detailed eligibility information for a member (member-facing)
+  async getMemberEligibilityDetailed(req, res) {
+    try {
+      const userId = req.user.id; // Members can only view their own eligibility
+      
+      logger.info(`Fetching detailed eligibility for user ${userId}`);
+
+      // Get member loan status
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+        include: [
+          {
+            model: User,
+            as: 'user',
+            attributes: ['id', 'firstName', 'lastName', 'email'],
+          },
+        ],
+      });
+
+      if (!memberStatus) {
+        return res.status(404).json({
+          success: false,
+          message: 'Member eligibility status not found',
+        });
+      }
+
+      // Get kitty configuration
+      const config = await KittyConfig.findOne({
+        where: { 
+          isActive: true,
+        },
+        order: [['createdAt', 'DESC']],
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Active kitty configuration not found',
+        });
+      }
+
+      // Calculate eligibility score and get factors
+      const eligibilityResult = memberStatus.calculateEligibilityScore();
+      const eligibilityScore = eligibilityResult.score;
+      const eligibilityLevel = eligibilityResult.level;
+      const isCurrentlyBlocked = memberStatus.isCurrentlyBlocked();
+      const daysUntilUnblocked = memberStatus.getDaysUntilUnblocked();
+
+      // Get active loans
+      const activeLoans = await KittyLoan.findAll({
+        where: {
+          userId,
+          status: {
+            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE'],
+          },
+        },
+      });
+
+      // Get overdue loans (status='OVERDUE' OR due date passed for active loans)
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      
+      const overdueLoans = await KittyLoan.findAll({
+        where: {
+          userId,
+          [Op.or]: [
+            { status: 'OVERDUE' },
+            {
+              status: {
+                [Op.in]: ['ACTIVE', 'APPROVED', 'DISBURSED'],
+              },
+              dueDate: {
+                [Op.lt]: today,
+              },
+            },
+          ],
+        },
+      });
+
+      // Get defaulted loans
+      const defaultedLoans = await KittyLoan.findAll({
+        where: {
+          userId,
+          status: 'DEFAULTED',
+        },
+      });
+
+      // Get all completed loans for history count
+      const completedLoans = await KittyLoan.findAll({
+        where: {
+          userId,
+          status: 'COMPLETED',
+        },
+      });
+
+      // Calculate total borrowed and total repaid
+      const allLoans = await KittyLoan.findAll({
+        where: { userId },
+        include: [
+          {
+            model: LoanRepayment,
+            as: 'repayments',
+            attributes: ['amount', 'paymentDate', 'paymentMethod'],
+          },
+        ],
+      });
+
+      let totalBorrowed = 0;
+      let totalRepaid = 0;
+      let totalOutstanding = 0;
+
+      allLoans.forEach(loan => {
+        totalBorrowed += parseFloat(loan.principalAmount) || 0;
+        const loanRepaid = loan.repayments?.reduce(
+          (sum, rep) => sum + (parseFloat(rep.amount) || 0),
+          0,
+        ) || 0;
+        totalRepaid += loanRepaid;
+        
+        if (loan.status !== 'COMPLETED' && loan.status !== 'REJECTED' && loan.status !== 'CANCELLED') {
+          totalOutstanding += (parseFloat(loan.principalAmount) || 0) - loanRepaid;
+        }
+      });
+
+      // Calculate repayment rate
+      const repaymentRate = totalBorrowed > 0 ? (totalRepaid / totalBorrowed) * 100 : 0;
+
+      // Calculate actual eligibility
+      const hasActiveLoan = activeLoans.length > 0;
+      const hasOverdueLoan = overdueLoans.length > 0;
+      const hasDefaultedLoan = defaultedLoans.length > 0;
+      const isEligible = !isCurrentlyBlocked && !hasActiveLoan && eligibilityScore >= 20;
+
+      // Build eligibility reasons - DECLARE FIRST
+      const eligibilityReasons = [];
+
+      // Data integrity check: If repaid > 0 but borrowed = 0, there's an issue
+      if (totalRepaid > 0 && totalBorrowed === 0) {
+        logger.warn(`Data inconsistency for user ${userId}: totalRepaid=${totalRepaid} but totalBorrowed=0. Possible data corruption.`);
+        
+        // Add this as an eligibility reason
+        eligibilityReasons.push({
+          type: 'DATA_INTEGRITY',
+          severity: 'CRITICAL',
+          message: 'Data inconsistency detected - contact administrator',
+          impact: -100,
+        });
+      }
+      
+      if (isCurrentlyBlocked) {
+        eligibilityReasons.push({
+          type: 'BLOCKING',
+          severity: 'CRITICAL',
+          message: `Account blocked: ${memberStatus.blockReason}`,
+          impact: -50,
+        });
+      }
+
+      if (hasActiveLoan) {
+        eligibilityReasons.push({
+          type: 'ACTIVE_LOAN',
+          severity: 'HIGH',
+          message: `You have ${activeLoans.length} active loan(s)`,
+          impact: activeLoans.length > 1 ? -25 : -10,
+        });
+      }
+
+      if (hasOverdueLoan) {
+        eligibilityReasons.push({
+          type: 'OVERDUE',
+          severity: 'CRITICAL',
+          message: `${overdueLoans.length} overdue loan(s) requiring immediate attention`,
+          impact: -40 * overdueLoans.length,
+        });
+      }
+
+      if (hasDefaultedLoan) {
+        eligibilityReasons.push({
+          type: 'DEFAULTED',
+          severity: 'CRITICAL',
+          message: `${defaultedLoans.length} defaulted loan(s) affecting eligibility`,
+          impact: -100,
+        });
+      }
+
+      if (memberStatus.lastPaymentBehavior === 'POOR' || memberStatus.lastPaymentBehavior === 'DEFAULTED') {
+        eligibilityReasons.push({
+          type: 'PAYMENT_BEHAVIOR',
+          severity: 'HIGH',
+          message: `Poor payment history (${memberStatus.lastPaymentBehavior})`,
+          impact: memberStatus.lastPaymentBehavior === 'DEFAULTED' ? -100 : -30,
+        });
+      }
+
+      if (completedLoans.length === 0 && activeLoans.length === 0) {
+        eligibilityReasons.push({
+          type: 'NEW_BORROWER',
+          severity: 'LOW',
+          message: 'New borrower - no loan history',
+          impact: -10,
+        });
+      }
+
+      // Catch-all: If score is 0 but no reasons provided, add system check message
+      if (eligibilityScore === 0 && eligibilityReasons.length === 0) {
+        eligibilityReasons.push({
+          type: 'SYSTEM_CHECK',
+          severity: 'CRITICAL',
+          message: 'Account requires administrator review',
+          impact: -100,
+        });
+      }
+
+      // Add low score reason if ineligible but no specific issues identified
+      if (!isEligible && eligibilityScore > 0 && eligibilityScore < 20 && eligibilityReasons.length === 0) {
+        eligibilityReasons.push({
+          type: 'LOW_SCORE',
+          severity: 'MEDIUM',
+          message: `Eligibility score (${eligibilityScore}) is below minimum threshold`,
+          impact: eligibilityScore - 100,
+        });
+      }
+
+      // Build improvement suggestions
+      const improvementSuggestions = [];
+
+      if (isCurrentlyBlocked && daysUntilUnblocked > 0) {
+        improvementSuggestions.push({
+          priority: 'HIGH',
+          action: 'Wait for block period to end',
+          description: `Your account will be unblocked in ${daysUntilUnblocked} day(s)`,
+          estimatedImpact: '+50 points',
+        });
+      }
+
+      if (hasOverdueLoan) {
+        improvementSuggestions.push({
+          priority: 'CRITICAL',
+          action: 'Clear all overdue loans',
+          description: 'Pay off or regularize all overdue loans immediately',
+          estimatedImpact: `+${40 * overdueLoans.length} points`,
+        });
+      }
+
+      if (repaymentRate < 80 && totalBorrowed > 0) {
+        improvementSuggestions.push({
+          priority: 'HIGH',
+          action: 'Improve repayment rate',
+          description: `Current rate: ${repaymentRate.toFixed(1)}%. Pay off existing loans to improve your score`,
+          estimatedImpact: '+15 to +30 points',
+        });
+      }
+
+      if (completedLoans.length === 0 && !hasActiveLoan && isEligible) {
+        improvementSuggestions.push({
+          priority: 'MEDIUM',
+          action: 'Build loan history',
+          description: 'Apply for a small loan and repay on time to build your credit profile',
+          estimatedImpact: '+10 to +15 points',
+        });
+      }
+
+      if (eligibilityScore < 40 && !hasOverdueLoan && !isCurrentlyBlocked) {
+        improvementSuggestions.push({
+          priority: 'MEDIUM',
+          action: 'Maintain consistent payments',
+          description: 'Continue making on-time payments to gradually improve your score',
+          estimatedImpact: '+5 to +20 points over time',
+        });
+      }
+
+      // Calculate available funds in kitty
+      const totalOutstandingAllMembers = await KittyLoan.sum('outstandingPrincipal', {
+        where: {
+          status: {
+            [Op.in]: ['APPROVED', 'DISBURSED', 'ACTIVE', 'OVERDUE'],
+          },
+        },
+      }) || 0;
+
+      const totalCap = parseFloat(config.totalCap) || 0;
+      const availableFunds = totalCap - totalOutstandingAllMembers;
+
+      // Calculate maximum loan amount based on eligibility
+      let maxLoanAmount = 0;
+      if (isEligible) {
+        const baseMaxAmount = parseFloat(config.maxLoanAmount) || 0;
+        
+        // Adjust based on eligibility level
+        if (eligibilityLevel === 'EXCELLENT') {
+          maxLoanAmount = baseMaxAmount;
+        } else if (eligibilityLevel === 'GOOD') {
+          maxLoanAmount = baseMaxAmount * 0.8;
+        } else if (eligibilityLevel === 'AVERAGE') {
+          maxLoanAmount = baseMaxAmount * 0.6;
+        } else if (eligibilityLevel === 'POOR') {
+          maxLoanAmount = baseMaxAmount * 0.4;
+        }
+
+        // New borrowers get lower limit
+        if (completedLoans.length === 0) {
+          maxLoanAmount = Math.min(maxLoanAmount, baseMaxAmount * 0.5);
+        }
+
+        // CRITICAL: Cap at available funds in kitty
+        maxLoanAmount = Math.min(maxLoanAmount, availableFunds);
+      }
+
+      // Get last activity
+      const lastLoan = await KittyLoan.findOne({
+        where: { userId },
+        order: [['createdAt', 'DESC']],
+      });
+
+      const lastRepayment = await LoanRepayment.findOne({
+        where: { userId },
+        order: [['paymentDate', 'DESC']],
+      });
+
+      let lastActivityDate = null;
+      let lastActivityType = 'NONE';
+
+      if (lastLoan && lastRepayment) {
+        if (new Date(lastLoan.createdAt) > new Date(lastRepayment.paymentDate)) {
+          lastActivityDate = lastLoan.createdAt;
+          lastActivityType = 'LOAN_CREATED';
+        } else {
+          lastActivityDate = lastRepayment.paymentDate;
+          lastActivityType = 'PAYMENT_MADE';
+        }
+      } else if (lastLoan) {
+        lastActivityDate = lastLoan.createdAt;
+        lastActivityType = 'LOAN_CREATED';
+      } else if (lastRepayment) {
+        lastActivityDate = lastRepayment.paymentDate;
+        lastActivityType = 'PAYMENT_MADE';
+      }
+
+      res.json({
+        success: true,
+        data: {
+          // Basic info
+          userId,
+          memberInfo: memberStatus.user,
+          
+          // Eligibility metrics
+          eligibilityScore: Math.max(0, Math.min(100, eligibilityScore)),
+          eligibilityLevel,
+          isEligible,
+          isCurrentlyBlocked,
+          blockedUntil: memberStatus.blockedUntil,
+          blockReason: memberStatus.blockReason,
+          daysUntilUnblocked,
+          
+          // Loan statistics
+          activeLoansCount: activeLoans.length,
+          overdueLoansCount: overdueLoans.length,
+          defaultedLoansCount: defaultedLoans.length,
+          completedLoansCount: completedLoans.length,
+          totalLoansCount: allLoans.length,
+          
+          // Financial metrics
+          totalBorrowed: parseFloat(totalBorrowed.toFixed(2)),
+          totalRepaid: parseFloat(totalRepaid.toFixed(2)),
+          totalOutstanding: parseFloat(totalOutstanding.toFixed(2)),
+          repaymentRate: parseFloat(repaymentRate.toFixed(2)),
+          maxLoanAmount: parseFloat(maxLoanAmount.toFixed(2)),
+          
+          // Behavior tracking
+          lastPaymentBehavior: memberStatus.lastPaymentBehavior,
+          lastActivityDate,
+          lastActivityType,
+          
+          // Eligibility details
+          eligibilityReasons,
+          improvementSuggestions,
+          
+          // Configuration reference
+          minLoanAmount: parseFloat(config.minLoanAmount),
+          maxLoanAmountConfig: parseFloat(config.maxLoanAmount),
+          availableFunds: parseFloat(availableFunds.toFixed(2)),
+          totalKittyCap: totalCap,
+          interestRate: parseFloat(config.interestRate),
+          maxLoanDuration: config.maxLoanDuration,
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching detailed member eligibility:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching eligibility details',
+        error: error.message,
+      });
+    }
+  },
+
+  // Get member loan history with pagination and filters
+  async getMemberLoanHistory(req, res) {
+    try {
+      const userId = req.user.id; // Members can only view their own history
+      const {
+        page = 1,
+        limit = 10,
+        status,
+        startDate,
+        endDate,
+        sortBy = 'createdAt',
+        sortOrder = 'DESC',
+      } = req.query;
+
+      logger.info(`Fetching loan history for user ${userId}`);
+
+      // Build where clause
+      const whereClause = { userId };
+
+      if (status) {
+        if (Array.isArray(status)) {
+          whereClause.status = { [Op.in]: status };
+        } else {
+          whereClause.status = status;
+        }
+      }
+
+      if (startDate || endDate) {
+        whereClause.createdAt = {};
+        if (startDate) whereClause.createdAt[Op.gte] = new Date(startDate);
+        if (endDate) whereClause.createdAt[Op.lte] = new Date(endDate);
+      }
+
+      // Calculate pagination
+      const offset = (parseInt(page) - 1) * parseInt(limit);
+
+      // Fetch loans with repayments
+      const { count, rows: loans } = await KittyLoan.findAndCountAll({
+        where: whereClause,
+        include: [
+          {
+            model: LoanRepayment,
+            as: 'repayments',
+            attributes: ['id', 'amount', 'paymentDate', 'paymentMethod', 'referenceNumber'],
+            order: [['paymentDate', 'DESC']],
+          },
+          {
+            model: User,
+            as: 'approver',
+            attributes: ['id', 'firstName', 'lastName'],
+          },
+        ],
+        order: [[sortBy, sortOrder]],
+        limit: parseInt(limit),
+        offset,
+      });
+
+      // Format loan data
+      const formattedLoans = loans.map(loan => {
+        const loanAmount = parseFloat(loan.principalAmount) || 0;
+        const totalRepaid = loan.repayments?.reduce(
+          (sum, rep) => sum + (parseFloat(rep.amount) || 0),
+          0,
+        ) || 0;
+        const balance = loanAmount - totalRepaid;
+        const repaymentProgress = loanAmount > 0 ? (totalRepaid / loanAmount) * 100 : 0;
+
+        // Calculate days overdue if applicable
+        let daysOverdue = 0;
+        if (loan.status === 'OVERDUE' && loan.dueDate) {
+          const today = new Date();
+          const due = new Date(loan.dueDate);
+          daysOverdue = Math.floor((today - due) / (1000 * 60 * 60 * 24));
+        }
+
+        return {
+          id: loan.id,
+          loanAmount: parseFloat(loanAmount.toFixed(2)),
+          interestRate: parseFloat(loan.interestRate),
+          duration: loan.duration,
+          durationUnit: loan.durationUnit,
+          purpose: loan.purpose,
+          status: loan.status,
+          totalRepaid: parseFloat(totalRepaid.toFixed(2)),
+          balance: parseFloat(balance.toFixed(2)),
+          repaymentProgress: parseFloat(repaymentProgress.toFixed(2)),
+          applicationDate: loan.createdAt,
+          approvalDate: loan.approvalDate,
+          disbursementDate: loan.disbursementDate,
+          dueDate: loan.dueDate,
+          completionDate: loan.completionDate,
+          daysOverdue,
+          approvedBy: loan.approver ? {
+            id: loan.approver.id,
+            name: `${loan.approver.firstName} ${loan.approver.lastName}`,
+          } : null,
+          repaymentCount: loan.repayments?.length || 0,
+          lastRepaymentDate: loan.repayments?.[0]?.paymentDate || null,
+          lastRepaymentAmount: loan.repayments?.[0]?.amount || null,
+        };
+      });
+
+      // Calculate summary statistics
+      const allLoans = await KittyLoan.findAll({
+        where: { userId },
+        include: [
+          {
+            model: LoanRepayment,
+            as: 'repayments',
+            attributes: ['amount'],
+          },
+        ],
+      });
+
+      const summary = {
+        totalLoans: allLoans.length,
+        totalBorrowed: 0,
+        totalRepaid: 0,
+        totalOutstanding: 0,
+        activeLoans: 0,
+        completedLoans: 0,
+        overdueLoans: 0,
+        defaultedLoans: 0,
+      };
+
+      allLoans.forEach(loan => {
+        const loanAmount = parseFloat(loan.principalAmount) || 0;
+        const repaid = loan.repayments?.reduce(
+          (sum, rep) => sum + (parseFloat(rep.amount) || 0),
+          0,
+        ) || 0;
+
+        summary.totalBorrowed += loanAmount;
+        summary.totalRepaid += repaid;
+
+        if (loan.status === 'COMPLETED') {
+          summary.completedLoans++;
+        } else if (loan.status === 'OVERDUE') {
+          summary.overdueLoans++;
+          summary.totalOutstanding += loanAmount - repaid;
+        } else if (loan.status === 'DEFAULTED') {
+          summary.defaultedLoans++;
+          summary.totalOutstanding += loanAmount - repaid;
+        } else if (['APPROVED', 'DISBURSED', 'ACTIVE'].includes(loan.status)) {
+          summary.activeLoans++;
+          summary.totalOutstanding += loanAmount - repaid;
+        }
+      });
+
+      summary.totalBorrowed = parseFloat(summary.totalBorrowed.toFixed(2));
+      summary.totalRepaid = parseFloat(summary.totalRepaid.toFixed(2));
+      summary.totalOutstanding = parseFloat(summary.totalOutstanding.toFixed(2));
+
+      res.json({
+        success: true,
+        data: {
+          loans: formattedLoans,
+          summary,
+          pagination: {
+            currentPage: parseInt(page),
+            totalPages: Math.ceil(count / parseInt(limit)),
+            totalItems: count,
+            itemsPerPage: parseInt(limit),
+            hasNextPage: offset + loans.length < count,
+            hasPreviousPage: parseInt(page) > 1,
+          },
+        },
+      });
+    } catch (error) {
+      logger.error('Error fetching member loan history:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error fetching loan history',
+        error: error.message,
+      });
+    }
+  },
+
+  // Calculate loan details (for loan calculator)
+  async calculateLoanDetails(req, res) {
+    try {
+      const { loanAmount, duration, durationUnit = 'MONTHS' } = req.body;
+      const userId = req.user.id;
+
+      logger.info(`Calculating loan details for user ${userId}: ${loanAmount} for ${duration} ${durationUnit}`);
+
+      // Validate inputs
+      if (!loanAmount || !duration) {
+        return res.status(400).json({
+          success: false,
+          message: 'Loan amount and duration are required',
+        });
+      }
+
+      const amount = parseFloat(loanAmount);
+      if (isNaN(amount) || amount <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid loan amount',
+        });
+      }
+
+      // Get active kitty configuration
+      const config = await KittyConfig.findOne({
+        where: { 
+          isActive: true,
+        },
+        order: [['createdAt', 'DESC']],
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Active kitty configuration not found',
+        });
+      }
+
+      // Validate amount against configuration
+      const minAmount = parseFloat(config.minLoanAmount) || 0;
+      const maxAmount = parseFloat(config.maxLoanAmount) || 0;
+
+      if (amount < minAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Loan amount must be at least ${minAmount}`,
+        });
+      }
+
+      if (amount > maxAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Loan amount cannot exceed ${maxAmount}`,
+        });
+      }
+
+      // Validate duration against configured loan duration
+      // All loans must be for exactly the configured default duration (typically 30 days = 1 month)
+      // Users cannot choose custom durations; rollover is used for extensions
+      const configuredDurationDays = config.defaultLoanDurationDays || 30;
+      const configuredDurationMonths = Math.ceil(configuredDurationDays / 30); // 30 days = 1 month
+      const configuredDurationWeeks = Math.ceil(configuredDurationDays / 7); // 30 days ≈ 4 weeks
+      
+      const expectedDuration = durationUnit === 'MONTHS' ? configuredDurationMonths : configuredDurationWeeks;
+      
+      if (duration !== expectedDuration) {
+        return res.status(400).json({
+          success: false,
+          message: `Loan duration must be exactly ${expectedDuration} ${durationUnit} (${configuredDurationDays} days). For longer terms, use loan rollover after interest payment.`,
+        });
+      }
+
+      // Calculate interest and total repayment
+      // currentInterestRate is stored as decimal (e.g., 0.025 = 2.5%)
+      const interestRate = parseFloat(config.currentInterestRate) * 100 || 2.5; // Convert to percentage
+      const interest = (amount * interestRate) / 100;
+      const totalRepayment = amount + interest;
+
+      // Calculate monthly/weekly installment
+      let numberOfInstallments = duration;
+      if (durationUnit === 'MONTHS') {
+        numberOfInstallments = duration; // Assuming monthly installments
+      } else if (durationUnit === 'WEEKS') {
+        numberOfInstallments = duration / 4; // Convert to months
+      }
+
+      const installmentAmount = numberOfInstallments > 0 
+        ? totalRepayment / numberOfInstallments 
+        : totalRepayment;
+
+      // Get member's eligibility to check if they can afford this loan
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+      });
+
+      const eligibilityScore = memberStatus?.calculateEligibilityScore() || 0;
+      const isCurrentlyBlocked = memberStatus?.isCurrentlyBlocked() || false;
+
+      // Check for active loans
+      const activeLoan = await KittyLoan.findOne({
+        where: {
+          userId,
+          status: {
+            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE'],
+          },
+        },
+      });
+
+      const canApply = !isCurrentlyBlocked && !activeLoan && eligibilityScore >= 20;
+
+      res.json({
+        success: true,
+        data: {
+          loanAmount: parseFloat(amount.toFixed(2)),
+          duration,
+          durationUnit,
+          interestRate,
+          interestAmount: parseFloat(interest.toFixed(2)),
+          totalRepayment: parseFloat(totalRepayment.toFixed(2)),
+          installmentAmount: parseFloat(installmentAmount.toFixed(2)),
+          numberOfInstallments,
+          canApply,
+          eligibilityScore: Math.max(0, Math.min(100, eligibilityScore)),
+          warnings: canApply ? [] : [
+            !canApply && isCurrentlyBlocked ? 'Your account is currently blocked' : null,
+            !canApply && activeLoan ? 'You have an active loan' : null,
+            !canApply && eligibilityScore < 20 ? 'Your eligibility score is too low' : null,
+          ].filter(Boolean),
+        },
+      });
+    } catch (error) {
+      logger.error('Error calculating loan details:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error calculating loan details',
+        error: error.message,
+      });
+    }
+  },
+
+  // Apply for a loan (member-initiated)
+  async applyForLoanMember(req, res) {
+    try {
+      const userId = req.user.id;
+      const { loanAmount, duration, durationUnit = 'MONTHS', purpose } = req.body;
+
+      logger.info(`Member ${userId} applying for loan: ${loanAmount} for ${duration} ${durationUnit}`);
+
+      // Validate required fields
+      if (!loanAmount || !duration || !purpose) {
+        return res.status(400).json({
+          success: false,
+          message: 'Loan amount, duration, and purpose are required',
+        });
+      }
+
+      const amount = parseFloat(loanAmount);
+      if (isNaN(amount) || amount <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid loan amount',
+        });
+      }
+
+      // Check member eligibility
+      const memberStatus = await MemberLoanStatus.findOne({
+        where: { userId },
+      });
+
+      if (!memberStatus) {
+        return res.status(404).json({
+          success: false,
+          message: 'Member status not found. Please contact administration.',
+        });
+      }
+
+      const isCurrentlyBlocked = memberStatus.isCurrentlyBlocked();
+      if (isCurrentlyBlocked) {
+        const daysUntilUnblocked = memberStatus.getDaysUntilUnblocked();
+        return res.status(403).json({
+          success: false,
+          message: `Your account is blocked: ${memberStatus.blockReason}`,
+          daysUntilUnblocked,
+        });
+      }
+
+      // Check for active loans
+      const activeLoan = await KittyLoan.findOne({
+        where: {
+          userId,
+          status: {
+            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE'],
+          },
+        },
+      });
+
+      if (activeLoan) {
+        return res.status(403).json({
+          success: false,
+          message: 'You already have an active loan. Please complete it before applying for a new one.',
+          activeLoanId: activeLoan.id,
+        });
+      }
+
+      // Get active configuration
+      const config = await KittyConfig.findOne({
+        where: { 
+          isActive: true,
+        },
+        order: [['createdAt', 'DESC']],
+      });
+
+      if (!config) {
+        return res.status(404).json({
+          success: false,
+          message: 'Active kitty configuration not found. Please contact administration.',
+        });
+      }
+
+      // Validate against configuration
+      const minAmount = parseFloat(config.minLoanAmount) || 0;
+      const maxAmount = parseFloat(config.maxLoanAmount) || 0;
+      
+      // Validate duration against configured loan duration
+      // All loans must be for exactly the configured default duration (typically 30 days = 1 month)
+      const configuredDurationDays = config.defaultLoanDurationDays || 30;
+      const configuredDurationMonths = Math.ceil(configuredDurationDays / 30);
+      const configuredDurationWeeks = Math.ceil(configuredDurationDays / 7);
+      
+      const expectedDuration = durationUnit === 'MONTHS' ? configuredDurationMonths : configuredDurationWeeks;
+      
+      if (duration !== expectedDuration) {
+        return res.status(400).json({
+          success: false,
+          message: `Loan duration must be exactly ${expectedDuration} ${durationUnit} (${configuredDurationDays} days). For longer terms, use loan rollover after interest payment.`,
+        });
+      }
+
+      if (amount < minAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Loan amount must be at least ${minAmount}`,
+        });
+      }
+
+      if (amount > maxAmount) {
+        return res.status(400).json({
+          success: false,
+          message: `Loan amount cannot exceed ${maxAmount}`,
+        });
+      }
+
+      // Check eligibility score
+      const eligibilityScore = memberStatus.calculateEligibilityScore();
+      if (eligibilityScore < 20) {
+        return res.status(403).json({
+          success: false,
+          message: 'Your eligibility score is too low to apply for a loan. Please improve your standing.',
+          eligibilityScore: Math.max(0, Math.min(100, eligibilityScore)),
+        });
+      }
+
+      // Create loan application
+      // currentInterestRate is stored as decimal (e.g., 0.025 = 2.5%)
+      const interestRate = parseFloat(config.currentInterestRate) * 100 || 2.5; // Convert to percentage
+      const interest = (amount * interestRate) / 100;
+      const totalRepayment = amount + interest;
+
+      const loan = await KittyLoan.create({
+        userId,
+        loanAmount: amount,
+        interestRate,
+        duration,
+        durationUnit,
+        purpose,
+        status: 'PENDING',
+        applicationDate: new Date(),
+        configurationId: config.id,
+      });
+
+      // Emit real-time notification
+      if (req.io) {
+        req.io.emit('loan-application-submitted', {
+          type: 'loan-application',
+          loanId: loan.id,
+          userId,
+          amount,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      res.status(201).json({
+        success: true,
+        message: 'Loan application submitted successfully. Awaiting approval.',
+        data: {
+          loanId: loan.id,
+          loanAmount: parseFloat(amount.toFixed(2)),
+          interestAmount: parseFloat(interest.toFixed(2)),
+          totalRepayment: parseFloat(totalRepayment.toFixed(2)),
+          duration,
+          durationUnit,
+          purpose,
+          status: loan.status,
+          applicationDate: loan.applicationDate,
+        },
+      });
+    } catch (error) {
+      logger.error('Error applying for loan:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Error submitting loan application',
+        error: error.message,
+      });
+    }
+  },
 };
 
 export default kittyController;

@@ -1570,4 +1570,211 @@ router.put('/members/:userId/auto-default-exemption', adminOnly, kittyController
  */
 router.put('/loans/:loanId/auto-default-exemption', adminOnly, kittyController.toggleLoanAutoDefaultExemption);
 
+// ===== MEMBER LOAN PROFILE ROUTES =====
+
+/**
+ * @swagger
+ * /api/kitty/member/eligibility/detailed:
+ *   get:
+ *     summary: Get detailed eligibility information for the logged-in member
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Detailed eligibility information retrieved successfully
+ *       404:
+ *         description: Member status not found
+ */
+router.get('/member/eligibility/detailed', kittyController.getMemberEligibilityDetailed);
+
+/**
+ * @swagger
+ * /api/kitty/member/loans/history:
+ *   get:
+ *     summary: Get loan history for the logged-in member with pagination
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *           default: 1
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           default: 10
+ *       - in: query
+ *         name: status
+ *         schema:
+ *           type: string
+ *           enum: [PENDING, APPROVED, DISBURSED, ACTIVE, OVERDUE, COMPLETED, DEFAULTED, REJECTED, CANCELLED]
+ *       - in: query
+ *         name: startDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: endDate
+ *         schema:
+ *           type: string
+ *           format: date
+ *       - in: query
+ *         name: sortBy
+ *         schema:
+ *           type: string
+ *           default: createdAt
+ *       - in: query
+ *         name: sortOrder
+ *         schema:
+ *           type: string
+ *           enum: [ASC, DESC]
+ *           default: DESC
+ *     responses:
+ *       200:
+ *         description: Loan history retrieved successfully
+ */
+router.get('/member/loans/history', [
+  query('page')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('Page must be a positive integer'),
+  query('limit')
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage('Limit must be between 1 and 100'),
+  query('status')
+    .optional()
+    .isIn(['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE', 'OVERDUE', 'COMPLETED', 'DEFAULTED', 'REJECTED', 'CANCELLED'])
+    .withMessage('Invalid status value'),
+  query('startDate')
+    .optional()
+    .isISO8601()
+    .withMessage('Start date must be a valid ISO 8601 date'),
+  query('endDate')
+    .optional()
+    .isISO8601()
+    .withMessage('End date must be a valid ISO 8601 date'),
+  query('sortBy')
+    .optional()
+    .isString()
+    .withMessage('Sort by must be a string'),
+  query('sortOrder')
+    .optional()
+    .isIn(['ASC', 'DESC'])
+    .withMessage('Sort order must be ASC or DESC'),
+  handleValidationErrors,
+], kittyController.getMemberLoanHistory);
+
+/**
+ * @swagger
+ * /api/kitty/member/loans/calculate:
+ *   post:
+ *     summary: Calculate loan details (interest, repayment amount, etc.)
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - loanAmount
+ *               - duration
+ *             properties:
+ *               loanAmount:
+ *                 type: number
+ *                 minimum: 0.01
+ *               duration:
+ *                 type: integer
+ *                 minimum: 1
+ *               durationUnit:
+ *                 type: string
+ *                 enum: [MONTHS, WEEKS]
+ *                 default: MONTHS
+ *     responses:
+ *       200:
+ *         description: Loan calculation completed successfully
+ *       400:
+ *         description: Invalid input parameters
+ */
+router.post('/member/loans/calculate', [
+  body('loanAmount')
+    .isFloat({ min: 0.01 })
+    .withMessage('Loan amount must be greater than 0'),
+  body('duration')
+    .isInt({ min: 1 })
+    .withMessage('Duration must be a positive integer'),
+  body('durationUnit')
+    .optional()
+    .isIn(['MONTHS', 'WEEKS'])
+    .withMessage('Duration unit must be MONTHS or WEEKS'),
+  handleValidationErrors,
+], kittyController.calculateLoanDetails);
+
+/**
+ * @swagger
+ * /api/kitty/member/loans/apply:
+ *   post:
+ *     summary: Apply for a loan (member-initiated)
+ *     tags: [Kitty Management]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - loanAmount
+ *               - duration
+ *               - purpose
+ *             properties:
+ *               loanAmount:
+ *                 type: number
+ *                 minimum: 0.01
+ *               duration:
+ *                 type: integer
+ *                 minimum: 1
+ *               durationUnit:
+ *                 type: string
+ *                 enum: [MONTHS, WEEKS]
+ *                 default: MONTHS
+ *               purpose:
+ *                 type: string
+ *                 minLength: 10
+ *                 maxLength: 500
+ *     responses:
+ *       201:
+ *         description: Loan application submitted successfully
+ *       400:
+ *         description: Invalid input or validation error
+ *       403:
+ *         description: Member not eligible to apply
+ */
+router.post('/member/loans/apply', [
+  body('loanAmount')
+    .isFloat({ min: 0.01 })
+    .withMessage('Loan amount must be greater than 0'),
+  body('duration')
+    .isInt({ min: 1 })
+    .withMessage('Duration must be a positive integer'),
+  body('durationUnit')
+    .optional()
+    .isIn(['MONTHS', 'WEEKS'])
+    .withMessage('Duration unit must be MONTHS or WEEKS'),
+  body('purpose')
+    .isString()
+    .trim()
+    .isLength({ min: 10, max: 500 })
+    .withMessage('Purpose must be between 10 and 500 characters'),
+  handleValidationErrors,
+], kittyController.applyForLoanMember);
+
 export default router;

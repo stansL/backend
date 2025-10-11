@@ -19,6 +19,7 @@ import beneficiaryRoutes from './routes/beneficiaryRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
 import kittyRoutes from './routes/kittyRoutes.js';
 import loanScheduler from './services/loanScheduler.js';
+import { initializeScheduler } from './jobs/scheduler.js';
 
 // Load environment variables
 dotenv.config();
@@ -185,6 +186,12 @@ const startServer = async () => {
     // Start loan scheduler
     loanScheduler.start();
     logger.info('✅ Loan scheduler initialized');
+
+    // Initialize hourly loan status update job
+    if (process.env.NODE_ENV !== 'test') {
+      initializeScheduler();
+      logger.info('✅ Hourly status update job scheduled');
+    }
 
     // Start server
     server.listen(PORT, () => {
