@@ -7,6 +7,8 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import db from './config/database.js';
 import logger from './config/logger.js';
 import { swaggerUi, specs } from './config/swagger.js';
@@ -20,6 +22,10 @@ import transactionRoutes from './routes/transactionRoutes.js';
 import kittyRoutes from './routes/kittyRoutes.js';
 import loanScheduler from './services/loanScheduler.js';
 import { initializeScheduler } from './jobs/scheduler.js';
+
+// ES Module __dirname equivalent
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // Load environment variables
 dotenv.config();
@@ -41,7 +47,10 @@ const limiter = rateLimit({
 });
 
 // Middleware
-app.use(helmet());
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  crossOriginEmbedderPolicy: false,
+}));
 app.use(compression());
 app.use(morgan('combined', { stream: { write: (message) => logger.info(message.trim()) } }));
 app.use(cors({
@@ -53,6 +62,7 @@ app.use(cors({
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  exposedHeaders: ['Content-Length', 'Content-Type'],
 }));
 // app.use(limiter);
 // Conditionally apply rate limiting only in production
@@ -73,6 +83,24 @@ app.use(express.json({
   },
 }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Serve static files for uploaded avatars with CORS headers
+app.use('/uploads', (req, res, next) => {
+  const allowedOrigins = [
+    process.env.FRONTEND_URL || 'http://localhost:8087',
+    'http://localhost:8087', // Development fallback
+  ];
+  
+  const origin = req.headers.origin;
+  if (allowedOrigins.includes(origin)) {
+    res.header('Access-Control-Allow-Origin', origin);
+  }
+  
+  res.header('Access-Control-Allow-Methods', 'GET');
+  res.header('Access-Control-Allow-Headers', 'Content-Type');
+  res.header('Access-Control-Allow-Credentials', 'true');
+  next();
+}, express.static(path.join(__dirname, '../public/uploads')));
 
 // Make Socket.IO available to routes
 app.use((req, res, next) => {

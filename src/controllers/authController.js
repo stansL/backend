@@ -1,6 +1,9 @@
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { User } from '../models/index.js';
+import { validationResult } from 'express-validator';
+import User from '../models/User.js';
 import logger from '../config/logger.js';
+import { validateImage, processAvatarImage, deleteAvatarFiles } from '../services/imageProcessing.js';
 
 // Generate JWT token
 const generateToken = (id) => jwt.sign({ id }, process.env.JWT_SECRET, {
@@ -222,6 +225,82 @@ export const changePassword = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Server error during password change',
+    });
+  }
+};
+
+// @desc    Upload custom avatar
+// @route   POST /api/v1/auth/profile/avatar/upload
+// @access  Private
+export const uploadAvatar = async (req, res) => {
+  try {
+    // Check if file was uploaded
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'No image file provided'
+      });
+    }
+
+    const userId = req.user.id;
+    const user = await User.findByPk(userId);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    // Validate the uploaded image
+    const validation = await validateImage(req.file.buffer, req.file.size);
+    
+    if (!validation.valid) {
+      return res.status(400).json({
+        success: false,
+        message: validation.error
+      });
+    }
+
+    // Process the image (resize, compress, optimize)
+    const processed = await processAvatarImage(req.file.buffer, req.file.originalname);
+
+    if (!processed.success) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to process image'
+      });
+    }
+
+    // Delete old avatar if it's a custom uploaded one
+    if (user.avatar && user.avatar.includes('/uploads/avatars/')) {
+      await deleteAvatarFiles(user.avatar);
+    }
+
+    // Update user's avatar path in database
+    user.avatar = processed.processedPath;
+    await user.save();
+
+    logger.info(`User avatar uploaded: ${user.email} - ${processed.filename}`);
+
+    res.json({
+      success: true,
+      message: 'Avatar uploaded successfully',
+      data: {
+        user,
+        avatar: {
+          path: processed.processedPath,
+          size: processed.size,
+          dimensions: processed.dimensions
+        }
+      }
+    });
+
+  } catch (error) {
+    logger.error('Avatar upload error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error during avatar upload'
     });
   }
 };

@@ -6,6 +6,7 @@ import {
   updateProfile,
   changePassword,
   logout,
+  uploadAvatar,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 import {
@@ -14,6 +15,7 @@ import {
   updateProfileValidation,
   handleValidationErrors,
 } from '../middleware/validationMiddleware.js';
+import { avatarUpload, handleMulterError } from '../middleware/uploadMiddleware.js';
 
 const router = express.Router();
 
@@ -237,6 +239,7 @@ router.use(authenticate); // All routes below require authentication
 
 router.get('/me', getMe);
 router.put('/profile', authenticate, updateProfileValidation, handleValidationErrors, updateProfile);
+router.post('/profile/avatar/upload', avatarUpload.single('avatar'), handleMulterError, uploadAvatar);
 router.put('/password', changePassword);
 router.post('/logout', logout);
 
