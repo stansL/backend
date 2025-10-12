@@ -566,19 +566,27 @@ const kittyController = {
       // Get loan statistics
       const [
         totalActiveLoans,
-        totalOutstandingAmount,
+        activeOutstandingAmount,
+        pendingDefaultAmount,
         totalOverdueLoans,
         totalCompletedLoans,
         totalDefaultedLoans,
-        totalMembersWithLoans,
+        totalMembersWithActiveLoans,
+        totalMembersUnderReview,
         totalBlockedMembers,
+        totalLoansUnderReview,
         totalInterestEarned,
       ] = await Promise.all([
         KittyLoan.count({
           where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
         }),
+        // Sum outstanding for active loans
         KittyLoan.sum('outstandingPrincipal', {
           where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+        }) || 0,
+        // Sum outstanding for pending default loans (money still lent out)
+        KittyLoan.sum('outstandingPrincipal', {
+          where: { status: 'PENDING_DEFAULT' },
         }) || 0,
         KittyLoan.count({
           where: {
@@ -592,20 +600,37 @@ const kittyController = {
         KittyLoan.count({
           where: { status: 'DEFAULTED' },
         }),
+        // Count members with active loans (not including pending default)
         KittyLoan.count({
-          distinct: 'userId',
+          distinct: true,
+          col: 'userId',
           where: { status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+        }),
+        // Count members with loans under review (PENDING_DEFAULT)
+        KittyLoan.count({
+          distinct: true,
+          col: 'userId',
+          where: { status: 'PENDING_DEFAULT' },
         }),
         MemberLoanStatus.count({
           where: { blockedUntil: { [Op.gt]: new Date() } },
+        }),
+        // Count total loans under review
+        KittyLoan.count({
+          where: { status: 'PENDING_DEFAULT' },
         }),
         LoanRepayment.sum('interestPortion', {
           where: { status: 'CONFIRMED' },
         }) || 0,
       ]);
 
-      const availableFunds = parseFloat(config.totalCap) - parseFloat(totalOutstandingAmount);
-      const utilization = (parseFloat(totalOutstandingAmount) / parseFloat(config.totalCap)) * 100;
+      // Total outstanding includes both active and pending default loans
+      const totalOutstandingAmount = parseFloat(activeOutstandingAmount || 0) + parseFloat(pendingDefaultAmount || 0);
+      const availableFunds = parseFloat(config.totalCap) - totalOutstandingAmount;
+      const utilization = (totalOutstandingAmount / parseFloat(config.totalCap)) * 100;
+      
+      // Total members with loans includes both active and under review
+      const totalMembersWithLoans = totalMembersWithActiveLoans + totalMembersUnderReview;
 
       res.json({
         success: true,
@@ -623,7 +648,10 @@ const kittyController = {
             totalCompletedLoans,
             totalDefaultedLoans,
             totalMembersWithLoans,
+            totalMembersWithActiveLoans,
+            totalMembersUnderReview,
             totalBlockedMembers,
+            totalLoansUnderReview,
             totalInterestEarned,
           },
         },
@@ -658,11 +686,11 @@ const kittyController = {
         });
       }
 
-      // Check for active loans
+      // Check for active loans (including PENDING_DEFAULT)
       const activeLoans = await KittyLoan.count({
         where: {
           userId,
-          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'PENDING_DEFAULT'],
         },
       });
 
@@ -720,11 +748,11 @@ const kittyController = {
       // Add comprehensive loan status for each member
       const memberIds = rows.map(row => row.userId);
       
-      // Get active loans count
+      // Get active loans count (including PENDING_DEFAULT to accurately reflect member status)
       const activeLoansCount = await KittyLoan.findAll({
         where: {
           userId: { [Op.in]: memberIds },
-          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'PENDING_DEFAULT'],
         },
         attributes: ['userId', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
         group: ['userId'],
@@ -742,12 +770,19 @@ const kittyController = {
         raw: true,
       });
 
-      // Get overdue loans (active loans past due date)
+      // Get overdue loans (active loans past due date OR PENDING_DEFAULT status)
       const overdueLoansCount = await KittyLoan.findAll({
         where: {
           userId: { [Op.in]: memberIds },
-          status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
-          currentDueDate: { [Op.lt]: new Date() },
+          [Op.or]: [
+            {
+              status: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'],
+              currentDueDate: { [Op.lt]: new Date() },
+            },
+            {
+              status: 'PENDING_DEFAULT',
+            },
+          ],
         },
         attributes: ['userId', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
         group: ['userId'],
@@ -1113,11 +1148,11 @@ const kittyController = {
           });
         }
 
-        // Check for active loans (uses idx_kitty_loans_user_status index)
+        // Check for active loans (including PENDING_DEFAULT to prevent double-borrowing)
         const activeLoanCount = await KittyLoan.count({
           where: {
             userId,
-            status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+            status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'PENDING_DEFAULT'] },
           },
           transaction,
         });
@@ -1130,10 +1165,10 @@ const kittyController = {
           });
         }
 
-        // Check available funds (uses idx_kitty_loans_status_outstanding index)
+        // Check available funds (including PENDING_DEFAULT as money is still lent out)
         const totalOutstanding = await KittyLoan.sum('outstandingPrincipal', {
           where: {
-            status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+            status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'PENDING_DEFAULT'] },
           },
           transaction,
         }) || 0;
@@ -1967,6 +2002,8 @@ const kittyController = {
         completedLoans,
         defaultedLoans,
         activeLoans,
+        pendingDefaultLoans,
+        overdueLoansCount,
       ] = await Promise.all([
         KittyLoan.count({ where: whereClause }),
         KittyLoan.sum('principalAmount', { where: whereClause }) || 0,
@@ -1979,6 +2016,20 @@ const kittyController = {
         KittyLoan.count({ where: { ...whereClause, status: 'COMPLETED' } }),
         KittyLoan.count({ where: { ...whereClause, status: 'DEFAULTED' } }),
         KittyLoan.count({ where: { status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] } } }),
+        KittyLoan.count({ where: { status: 'PENDING_DEFAULT' } }),
+        KittyLoan.count({
+          where: {
+            [Op.or]: [
+              {
+                status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+                currentDueDate: { [Op.lt]: new Date() },
+              },
+              {
+                status: 'PENDING_DEFAULT',
+              },
+            ],
+          },
+        }),
       ]);
 
       logger.info('Summary stats calculated:', {
@@ -1988,13 +2039,22 @@ const kittyController = {
         completedLoans,
         defaultedLoans,
         activeLoans,
+        pendingDefaultLoans,
+        overdueLoansCount,
       });
 
-      // Get overdue loans for all report types
+      // Get overdue loans for all report types (including PENDING_DEFAULT)
       const overdueLoans = await KittyLoan.findAll({
         where: {
-          status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
-          currentDueDate: { [Op.lt]: new Date() },
+          [Op.or]: [
+            {
+              status: { [Op.in]: ['ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER'] },
+              currentDueDate: { [Op.lt]: new Date() },
+            },
+            {
+              status: 'PENDING_DEFAULT',
+            },
+          ],
         },
         include: [
           { model: User, as: 'borrower', attributes: ['id', 'firstName', 'lastName', 'email'] },
@@ -2082,6 +2142,8 @@ const kittyController = {
             completedLoans,
             defaultedLoans,
             activeLoans,
+            pendingDefaultLoans,
+            overdueLoans: overdueLoansCount,
             repaymentRate: totalDisbursedAmount > 0 
               ? ((totalRepaidAmount / totalDisbursedAmount) * 100).toFixed(2)
               : 0,
@@ -2717,24 +2779,20 @@ const kittyController = {
         });
       }
 
-      // Calculate eligibility score and get factors
-      const eligibilityResult = memberStatus.calculateEligibilityScore();
-      const eligibilityScore = eligibilityResult.score;
-      const eligibilityLevel = eligibilityResult.level;
       const isCurrentlyBlocked = memberStatus.isCurrentlyBlocked();
       const daysUntilUnblocked = memberStatus.getDaysUntilUnblocked();
 
-      // Get active loans
+      // Get active loans (including PENDING_DEFAULT to block eligibility)
       const activeLoans = await KittyLoan.findAll({
         where: {
           userId,
           status: {
-            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE'],
+            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE', 'PENDING_DEFAULT'],
           },
         },
       });
 
-      // Get overdue loans (status='OVERDUE' OR due date passed for active loans)
+      // Get overdue loans (status='OVERDUE'/'PENDING_DEFAULT' OR due date passed for active loans)
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       
@@ -2743,6 +2801,7 @@ const kittyController = {
           userId,
           [Op.or]: [
             { status: 'OVERDUE' },
+            { status: 'PENDING_DEFAULT' },
             {
               status: {
                 [Op.in]: ['ACTIVE', 'APPROVED', 'DISBURSED'],
@@ -2754,6 +2813,14 @@ const kittyController = {
           ],
         },
       });
+
+      // Calculate eligibility score with loan data
+      const eligibilityResult = memberStatus.calculateEligibilityScore({
+        activeLoansCount: activeLoans.length,
+        overdueLoansCount: overdueLoans.length,
+      });
+      const eligibilityScore = eligibilityResult.score;
+      const eligibilityLevel = eligibilityResult.level;
 
       // Get defaulted loans
       const defaultedLoans = await KittyLoan.findAll({
@@ -2950,11 +3017,11 @@ const kittyController = {
         });
       }
 
-      // Calculate available funds in kitty
+      // Calculate available funds in kitty (including PENDING_DEFAULT as money is still lent out)
       const totalOutstandingAllMembers = await KittyLoan.sum('outstandingPrincipal', {
         where: {
           status: {
-            [Op.in]: ['APPROVED', 'DISBURSED', 'ACTIVE', 'OVERDUE'],
+            [Op.in]: ['APPROVED', 'DISBURSED', 'ACTIVE', 'OVERDUE', 'PENDING_DEFAULT'],
           },
         },
       }) || 0;
@@ -3367,18 +3434,43 @@ const kittyController = {
         where: { userId },
       });
 
-      const eligibilityScore = memberStatus?.calculateEligibilityScore() || 0;
-      const isCurrentlyBlocked = memberStatus?.isCurrentlyBlocked() || false;
-
-      // Check for active loans
+      // Check for active loans (including PENDING_DEFAULT)
       const activeLoan = await KittyLoan.findOne({
         where: {
           userId,
           status: {
-            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE'],
+            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE', 'PENDING_DEFAULT'],
           },
         },
       });
+
+      // Check for overdue loans
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      
+      const overdueLoan = await KittyLoan.findOne({
+        where: {
+          userId,
+          [Op.or]: [
+            { status: 'OVERDUE' },
+            { status: 'PENDING_DEFAULT' },
+            {
+              status: {
+                [Op.in]: ['ACTIVE', 'APPROVED', 'DISBURSED'],
+              },
+              dueDate: {
+                [Op.lt]: today,
+              },
+            },
+          ],
+        },
+      });
+
+      const eligibilityScore = memberStatus?.calculateEligibilityScore({
+        activeLoansCount: activeLoan ? 1 : 0,
+        overdueLoansCount: overdueLoan ? 1 : 0,
+      }).score || 0;
+      const isCurrentlyBlocked = memberStatus?.isCurrentlyBlocked() || false;
 
       const canApply = !isCurrentlyBlocked && !activeLoan && eligibilityScore >= 20;
 
@@ -3458,12 +3550,12 @@ const kittyController = {
         });
       }
 
-      // Check for active loans
+      // Check for active loans (including PENDING_DEFAULT)
       const activeLoan = await KittyLoan.findOne({
         where: {
           userId,
           status: {
-            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE'],
+            [Op.in]: ['PENDING', 'APPROVED', 'DISBURSED', 'ACTIVE', 'PENDING_DEFAULT'],
           },
         },
       });
@@ -3475,6 +3567,28 @@ const kittyController = {
           activeLoanId: activeLoan.id,
         });
       }
+
+      // Check for overdue loans
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      
+      const overdueLoan = await KittyLoan.findOne({
+        where: {
+          userId,
+          [Op.or]: [
+            { status: 'OVERDUE' },
+            { status: 'PENDING_DEFAULT' },
+            {
+              status: {
+                [Op.in]: ['ACTIVE', 'APPROVED', 'DISBURSED'],
+              },
+              dueDate: {
+                [Op.lt]: today,
+              },
+            },
+          ],
+        },
+      });
 
       // Get active configuration
       const config = await KittyConfig.findOne({
@@ -3525,12 +3639,15 @@ const kittyController = {
       }
 
       // Check eligibility score
-      const eligibilityScore = memberStatus.calculateEligibilityScore();
-      if (eligibilityScore < 20) {
+      const eligibilityResult = memberStatus.calculateEligibilityScore({
+        activeLoansCount: activeLoan ? 1 : 0,
+        overdueLoansCount: overdueLoan ? 1 : 0,
+      });
+      if (eligibilityResult.score < 20) {
         return res.status(403).json({
           success: false,
           message: 'Your eligibility score is too low to apply for a loan. Please improve your standing.',
-          eligibilityScore: Math.max(0, Math.min(100, eligibilityScore)),
+          eligibilityScore: Math.max(0, Math.min(100, eligibilityResult.score)),
         });
       }
 

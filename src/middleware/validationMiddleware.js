@@ -120,8 +120,15 @@ export const updateProfileValidation = [
     .withMessage('Last name must be between 2 and 50 characters'),
   body('avatar')
     .optional()
-    .isURL()
-    .withMessage('Avatar must be a valid URL'),
+    // .isURL() - for valid url only
+    .custom((value) => {
+      // Allow full URLs or relative paths starting with /
+      if (value.startsWith('http://') || value.startsWith('https://') || value.startsWith('/')) {
+        return true;
+      }
+      throw new Error('Avatar must be a valid URL or path');
+    })
+    .withMessage('Avatar must be a valid URL or path'),
   body('nationalId')
     .optional()
     .isLength({ min: 6, max: 20 })
