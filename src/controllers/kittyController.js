@@ -2788,7 +2788,10 @@ const kittyController = {
       let totalOutstanding = 0;
 
       allLoans.forEach(loan => {
-        totalBorrowed += parseFloat(loan.principalAmount) || 0;
+        const loanPrincipal = parseFloat(loan.principalAmount) || 0;
+        const loanTotalDue = parseFloat(loan.totalAmountDue) || loanPrincipal; // Include interest
+        
+        totalBorrowed += loanPrincipal;
         const loanRepaid = loan.repayments?.reduce(
           (sum, rep) => sum + (parseFloat(rep.amount) || 0),
           0,
@@ -2796,7 +2799,7 @@ const kittyController = {
         totalRepaid += loanRepaid;
         
         if (loan.status !== 'COMPLETED' && loan.status !== 'REJECTED' && loan.status !== 'CANCELLED') {
-          totalOutstanding += (parseFloat(loan.principalAmount) || 0) - loanRepaid;
+          totalOutstanding += loanTotalDue - loanRepaid; // Use totalAmountDue to include interest
         }
       });
 
@@ -3132,12 +3135,15 @@ const kittyController = {
       // Format loan data
       const formattedLoans = loans.map(loan => {
         const loanAmount = parseFloat(loan.principalAmount) || 0;
+        const totalAmountDue = parseFloat(loan.totalAmountDue) || 0;
         const totalRepaid = loan.repayments?.reduce(
           (sum, rep) => sum + (parseFloat(rep.amount) || 0),
           0,
         ) || 0;
-        const balance = loanAmount - totalRepaid;
-        const repaymentProgress = loanAmount > 0 ? (totalRepaid / loanAmount) * 100 : 0;
+        // Balance should be calculated from total amount due (including interest), not just principal
+        const balance = totalAmountDue - totalRepaid;
+        // Progress should also be based on total amount due
+        const repaymentProgress = totalAmountDue > 0 ? (totalRepaid / totalAmountDue) * 100 : 0;
 
         // Calculate days overdue if applicable
         let daysOverdue = 0;
@@ -3147,12 +3153,26 @@ const kittyController = {
           daysOverdue = Math.floor((today - due) / (1000 * 60 * 60 * 24));
         }
 
+        // Calculate duration (months between disbursement and due date)
+        let duration = null;
+        const durationUnit = 'months';
+        if (loan.disbursementDate && loan.dueDate) {
+          const disbursement = new Date(loan.disbursementDate);
+          const due = new Date(loan.dueDate);
+          const months = (due.getFullYear() - disbursement.getFullYear()) * 12 + 
+                        (due.getMonth() - disbursement.getMonth());
+          duration = months > 0 ? months : 1; // At least 1 month
+        }
+
         return {
           id: loan.id,
+          loanId: loan.loanId,
           loanAmount: parseFloat(loanAmount.toFixed(2)),
           interestRate: parseFloat(loan.interestRate),
-          duration: loan.duration,
-          durationUnit: loan.durationUnit,
+          interestAmount: parseFloat(loan.interestAmount),
+          totalAmountDue: parseFloat(loan.totalAmountDue),
+          duration,
+          durationUnit,
           purpose: loan.purpose,
           status: loan.status,
           totalRepaid: parseFloat(totalRepaid.toFixed(2)),
@@ -3171,6 +3191,7 @@ const kittyController = {
           repaymentCount: loan.repayments?.length || 0,
           lastRepaymentDate: loan.repayments?.[0]?.paymentDate || null,
           lastRepaymentAmount: loan.repayments?.[0]?.amount || null,
+          repayments: loan.repayments || [],
         };
       });
 
