@@ -13,6 +13,36 @@ import { Op, Transaction } from 'sequelize';
 import sequelize from '../config/database.js';
 import logger from '../config/logger.js';
 
+// Helper function to calculate additional interest for overdue loans
+const calculateAdditionalInterest = (loan) => {
+  try {
+    const disbursementDate = new Date(loan.disbursementDate);
+    const today = new Date();
+    
+    // Count additional calendar months since disbursement
+    // Start from the month after disbursement (original month interest is already included)
+    let additionalMonths = 0;
+    const currentMonth = new Date(disbursementDate);
+    currentMonth.setMonth(currentMonth.getMonth() + 1);
+    currentMonth.setDate(1); // First day of next month
+    
+    while (currentMonth <= today) {
+      additionalMonths++;
+      currentMonth.setMonth(currentMonth.getMonth() + 1);
+    }
+    
+    // Calculate monthly interest based on principal amount and interest rate
+    // Note: interestRate is already stored as a decimal (0.025 = 2.5%), so no need to divide by 100
+    const monthlyInterest = loan.principalAmount * loan.interestRate;
+    
+    // Return additional interest for extra months
+    return additionalMonths * monthlyInterest;
+  } catch (error) {
+    logger.error('Error calculating additional interest:', error);
+    return 0;
+  }
+};
+
 const kittyController = {
   // ===== KITTY CONFIGURATION MANAGEMENT =====
   
@@ -2272,10 +2302,25 @@ const kittyController = {
         order: [['currentDueDate', 'ASC']],
       });
 
+      // Calculate additional interest for each loan
+      const loansWithAdditionalInterest = pendingLoans.map(loan => {
+        const additionalInterest = calculateAdditionalInterest(loan);
+        
+        return {
+          ...loan.toJSON(),
+          additionalInterest: parseFloat(additionalInterest.toFixed(2)),
+          calculatedTotalOutstanding: parseFloat((
+            parseFloat(loan.outstandingPrincipal || 0) + 
+            parseFloat(loan.interestAmount || 0) + 
+            additionalInterest
+          ).toFixed(2)),
+        };
+      });
+
       res.json({
         success: true,
         count: pendingLoans.length,
-        data: pendingLoans,
+        data: loansWithAdditionalInterest,
       });
     } catch (error) {
       logger.error('Error fetching pending default loans:', error);
@@ -2329,10 +2374,17 @@ const kittyController = {
       const blockUntilDate = new Date();
       blockUntilDate.setMonth(blockUntilDate.getMonth() + config.defaultBlockDurationMonths);
 
-      // Update loan to DEFAULTED
+      // Calculate and apply additional interest before defaulting
+      const additionalInterest = calculateAdditionalInterest(loan);
+      const newInterestAmount = parseFloat(loan.interestAmount) + additionalInterest;
+
+      // Update loan to DEFAULTED with accumulated interest
       await loan.update({
         status: 'DEFAULTED',
         defaultDate: new Date(),
+        interestAmount: newInterestAmount,
+        additionalInterest,
+        totalAmountDue: parseFloat(loan.principalAmount) + newInterestAmount,
       }, { transaction });
 
       // Update member status
@@ -2420,9 +2472,16 @@ const kittyController = {
         });
       }
 
-      // Update loan back to previous status
+      // Calculate and apply additional interest before granting extension
+      const additionalInterest = calculateAdditionalInterest(loan);
+      const newInterestAmount = parseFloat(loan.interestAmount) + additionalInterest;
+
+      // Update loan back to previous status with accumulated interest
       const updateData = {
         status: loan.outstandingPrincipal > 0 && loan.totalPaid > 0 ? 'PARTIALLY_PAID' : 'ACTIVE',
+        interestAmount: newInterestAmount,
+        additionalInterest,
+        totalAmountDue: parseFloat(loan.principalAmount) + newInterestAmount,
       };
 
       // If new due date provided, update it
@@ -2432,11 +2491,11 @@ const kittyController = {
 
       await loan.update(updateData, { transaction });
 
-      // Log history
+      // Log history - using ROLLED_OVER as closest valid ENUM value for extension
       await LoanHistory.create({
         loanId: loan.id,
-        action: 'DEFAULT_REJECTED',
-        description: `Admin rejected auto-default: ${reason || 'No reason provided'}`,
+        action: 'ROLLED_OVER',
+        description: `Admin granted extension (rejected auto-default): ${reason || 'No reason provided'}`,
         amountInvolved: 0,
         performedBy: req.user.id,
         metadata: {
@@ -2445,6 +2504,7 @@ const kittyController = {
           notes,
           previousStatus: 'PENDING_DEFAULT',
           newStatus: updateData.status,
+          extensionGranted: true,
         },
       }, { transaction });
 
@@ -2540,16 +2600,17 @@ const kittyController = {
         notes: `${oldNotes}\nAuto-default exemption ${exempt ? 'enabled' : 'disabled'}: ${reason || 'No reason provided'}`,
       });
 
-      // Log in history
+      // Log in history - using ROLLED_OVER as closest valid ENUM value for status change
       await LoanHistory.create({
         loanId: loan.id,
-        action: 'EXEMPTION_UPDATED',
-        description: `Auto-default exemption ${exempt ? 'enabled' : 'disabled'}`,
+        action: 'ROLLED_OVER',
+        description: `Auto-default exemption ${exempt ? 'enabled' : 'disabled'}: ${reason || 'No reason provided'}`,
         amountInvolved: 0,
         performedBy: req.user.id,
         metadata: {
           exempt,
           reason,
+          exemptionUpdate: true,
         },
       });
 
@@ -3031,6 +3092,7 @@ const kittyController = {
 
       // Calculate maximum loan amount based on eligibility
       let maxLoanAmount = 0;
+      let isNewBorrowerLimitApplied = false;
       if (isEligible) {
         const baseMaxAmount = parseFloat(config.maxLoanAmount) || 0;
         
@@ -3047,7 +3109,9 @@ const kittyController = {
 
         // New borrowers get lower limit
         if (completedLoans.length === 0) {
+          const originalMaxAmount = maxLoanAmount;
           maxLoanAmount = Math.min(maxLoanAmount, baseMaxAmount * 0.5);
+          isNewBorrowerLimitApplied = maxLoanAmount < originalMaxAmount;
         }
 
         // CRITICAL: Cap at available funds in kitty
@@ -3113,6 +3177,7 @@ const kittyController = {
           totalOutstanding: parseFloat(totalOutstanding.toFixed(2)),
           repaymentRate: parseFloat(repaymentRate.toFixed(2)),
           maxLoanAmount: parseFloat(maxLoanAmount.toFixed(2)),
+          isNewBorrowerLimitApplied,
           
           // Behavior tracking
           lastPaymentBehavior: memberStatus.lastPaymentBehavior,
