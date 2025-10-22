@@ -2,18 +2,18 @@ require('dotenv').config();
 
 module.exports = {
   development: {
-    username: process.env.DB_USER || 'root',
-    password: process.env.DB_PASS || '@dmin2@14!',
-    database: process.env.DB_NAME || 'decasoft_app',
+    username: process.env.DB_USER || 'fonbvwsf_decadmin',
+    password: process.env.DB_PASS || '*L[=V3UfDteiVD3L',
+    database: process.env.DB_NAME || 'fonbvwsf_decasoft',
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 3306,
     dialect: 'mysql',
     logging: console.log,
   },
   test: {
-    username: process.env.DB_USER || 'root',
-    password: process.env.DB_PASS || '@dmin2@14!',
-    database: `${process.env.DB_NAME || 'decasoft_app'}_test`,
+    username: process.env.DB_USER || 'fonbvwsf_decadmin',
+    password: process.env.DB_PASS || '*L[=V3UfDteiVD3L',
+    database: `${process.env.DB_NAME || 'fonbvwsf_decasoft'}_test`,
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 3306,
     dialect: 'mysql',

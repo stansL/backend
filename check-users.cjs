@@ -3,9 +3,9 @@ const mysql = require('mysql2/promise');
 async function checkUserIds() {
   const connection = await mysql.createConnection({
     host: 'localhost',
-    user: 'root',
-    password: '',
-    database: 'decasoft_app'
+    user: 'fonbvwsf_decadmin',
+    password: '*L[=V3UfDteiVD3L',
+    database: 'fonbvwsf_decasoft'
   });
 
   try {

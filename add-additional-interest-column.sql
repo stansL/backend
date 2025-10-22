@@ -2,7 +2,7 @@
 -- Date: October 14, 2025
 -- Purpose: Track accumulated interest for overdue loans beyond original term
 
-USE decasoft_app;
+USE fonbvwsf_decasoft;
 
 -- Add the additional_interest column
 ALTER TABLE kitty_loan 

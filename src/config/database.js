@@ -7,9 +7,9 @@ dotenv.config();
 const sequelize = new Sequelize({
   host: process.env.DB_HOST || 'localhost',
   port: process.env.DB_PORT || 3306,
-  database: process.env.DB_NAME || 'decasoft_app',
-  username: process.env.DB_USER || 'root',
-  password: process.env.DB_PASS || '@dmin2@14!',
+  database: process.env.DB_NAME || 'fonbvwsf_decasoft',
+  username: process.env.DB_USER || 'fonbvwsf_decadmin',
+  password: process.env.DB_PASS || '*L[=V3UfDteiVD3L',
   dialect: 'mysql',
   logging: (msg) => logger.debug(msg),
   pool: {

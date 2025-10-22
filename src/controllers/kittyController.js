@@ -3082,7 +3082,7 @@ const kittyController = {
       const totalOutstandingAllMembers = await KittyLoan.sum('outstandingPrincipal', {
         where: {
           status: {
-            [Op.in]: ['APPROVED', 'DISBURSED', 'ACTIVE', 'OVERDUE', 'PENDING_DEFAULT'],
+            [Op.in]: ['APPROVED', 'DISBURSED', 'ACTIVE', 'PARTIALLY_PAID', 'ROLLED_OVER', 'OVERDUE', 'PENDING_DEFAULT'],
           },
         },
       }) || 0;

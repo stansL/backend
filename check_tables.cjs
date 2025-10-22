@@ -3,16 +3,16 @@ const mysql = require('mysql2/promise');
 async function checkTables() {
   const connection = await mysql.createConnection({
     host: 'localhost',
-    user: 'root',
-    password: '@dmin2@14!',
-    database: 'decasoft_app'
+    user: 'fonbvwsf_decadmin',
+    password: '*L[=V3UfDteiVD3L',
+    database: 'fonbvwsf_decasoft'
   });
 
   try {
     // Check if notification_settings table exists and its structure
     const [notificationExists] = await connection.execute(`
       SELECT COUNT(*) as count FROM information_schema.tables 
-      WHERE table_schema = 'decasoft_app' AND table_name = 'notification_settings'
+      WHERE table_schema = 'fonbvwsf_decasoft' AND table_name = 'notification_settings'
     `);
     
     console.log('notification_settings exists:', notificationExists[0].count > 0);
@@ -25,7 +25,7 @@ async function checkTables() {
     // Check if system_settings table exists and its structure
     const [systemExists] = await connection.execute(`
       SELECT COUNT(*) as count FROM information_schema.tables 
-      WHERE table_schema = 'decasoft_app' AND table_name = 'system_settings'
+      WHERE table_schema = 'fonbvwsf_decasoft' AND table_name = 'system_settings'
     `);
     
     console.log('system_settings exists:', systemExists[0].count > 0);

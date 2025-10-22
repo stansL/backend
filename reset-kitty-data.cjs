@@ -63,9 +63,9 @@ const skipConfirmation = args.includes('--yes');
 
 // Initialize Sequelize
 const sequelize = new Sequelize(
-  process.env.DB_NAME || 'decasoft_app',
-  process.env.DB_USER || 'root',
-  process.env.DB_PASS || '@dmin2@14!',
+  process.env.DB_NAME || 'fonbvwsf_decasoft',
+  process.env.DB_USER || 'fonbvwsf_decadmin',
+  process.env.DB_PASS || '*L[=V3UfDteiVD3L',
   {
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 3306,
