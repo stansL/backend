@@ -58,6 +58,7 @@ app.use(cors({
     process.env.FRONTEND_URL || 'http://localhost:8087',
     'http://localhost:3000', // Allow Swagger UI to make requests
     'http://127.0.0.1:3000',
+    'https://app.decagonpride.com', // Production domain
   ],
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
