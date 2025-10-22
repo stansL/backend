@@ -34,7 +34,7 @@ const app = express();
 const server = createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:8087',
+    origin: process.env.FRONTEND_URL || 'http://members.decagonpride.com',
     methods: ['GET', 'POST'],
   },
 });
@@ -55,7 +55,7 @@ app.use(compression());
 app.use(morgan('combined', { stream: { write: (message) => logger.info(message.trim()) } }));
 app.use(cors({
   origin: [
-    process.env.FRONTEND_URL || 'http://localhost:8087',
+    process.env.FRONTEND_URL || 'http://members.decagonpride.com',
     'http://localhost:3000', // Allow Swagger UI to make requests
     'http://127.0.0.1:3000',
     'https://app.decagonpride.com', // Production domain
@@ -88,8 +88,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Serve static files for uploaded avatars with CORS headers
 app.use('/uploads', (req, res, next) => {
   const allowedOrigins = [
-    process.env.FRONTEND_URL || 'http://localhost:8087',
-    'http://localhost:8087', // Development fallback
+    process.env.FRONTEND_URL || 'http://members.decagonpride.com',
+    'http://members.decagonpride.com', // Production fallback
   ];
   
   const origin = req.headers.origin;
