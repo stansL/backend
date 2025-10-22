@@ -163,7 +163,7 @@ JWT_SECRET=your-secret-key
 JWT_EXPIRE=7d
 
 # Frontend
-FRONTEND_URL=http://localhost:8087
+FRONTEND_URL=http://members.decagonpride.com
 ```
 
 ## 📁 Project Structure
@@ -230,7 +230,7 @@ The API includes Socket.IO for real-time updates:
 ## 🤝 Integration with Frontend
 
 This backend is designed to work seamlessly with the Vue.js frontend:
-1. CORS configured for frontend URL
+1. CORS configured for frontend URL (http://members.decagonpride.com)
 2. API endpoints match frontend service requirements
 3. Real-time updates via Socket.IO
 4. JWT token-based authentication
