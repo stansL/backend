@@ -118,6 +118,25 @@ app.get('/health', (req, res) => {
   });
 });
 
+// Root route - serves welcome page or API info
+app.get('/', (req, res) => {
+  // Check if request accepts HTML (browser) or JSON (API client)
+  if (req.accepts('html')) {
+    res.sendFile(path.join(__dirname, '../public/index.html'));
+  } else {
+    res.json({
+      success: true,
+      message: 'Decasoft Backend API Server',
+      version: '1.0.0',
+      status: 'Running',
+      apiEndpoint: `${req.protocol}://${req.get('host')}${API_PREFIX}`,
+      documentation: `${req.protocol}://${req.get('host')}${API_PREFIX}/docs`,
+      health: `${req.protocol}://${req.get('host')}/health`,
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
 // API Routes
 const API_PREFIX = process.env.API_PREFIX || '/api/v1';
 
