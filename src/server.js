@@ -34,7 +34,14 @@ const app = express();
 const server = createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://members.decagonpride.com',
+    origin: [
+      process.env.FRONTEND_URL || 'http://portal.decagonpride.com',
+      'https://portal.decagonpride.com',
+      'http://localhost:3001',
+      'http://127.0.0.1:3001',
+      'http://localhost:8087',
+      'http://127.0.0.1:8087',
+    ],
     methods: ['GET', 'POST'],
   },
 });
@@ -50,6 +57,16 @@ const limiter = rateLimit({
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
   crossOriginEmbedderPolicy: false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ['\'self\''],
+      styleSrc: ['\'self\'', '\'unsafe-inline\'', 'https://fonts.googleapis.com'],
+      scriptSrc: ['\'self\'', '\'unsafe-inline\'', '\'unsafe-eval\''],
+      fontSrc: ['\'self\'', 'https://fonts.gstatic.com'],
+      imgSrc: ['\'self\'', 'data:', 'https:'],
+      connectSrc: ['\'self\'', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:3001', 'http://127.0.0.1:3001'],
+    },
+  },
 }));
 app.use(compression());
 app.use(morgan('combined', { stream: { write: (message) => logger.info(message.trim()) } }));
@@ -58,6 +75,10 @@ app.use(cors({
     process.env.FRONTEND_URL || 'http://members.decagonpride.com',
     'http://localhost:3000', // Allow Swagger UI to make requests
     'http://127.0.0.1:3000',
+    'http://localhost:3001', // Frontend application port
+    'http://127.0.0.1:3001',
+    'http://localhost:8087', 
+    'http://127.0.0.1:8087',
     'https://app.decagonpride.com', // Production domain
   ],
   credentials: true,
@@ -88,8 +109,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Serve static files for uploaded avatars with CORS headers
 app.use('/uploads', (req, res, next) => {
   const allowedOrigins = [
-    process.env.FRONTEND_URL || 'http://members.decagonpride.com',
-    'http://members.decagonpride.com', // Production fallback
+    process.env.FRONTEND_URL || 'http://portal.decagonpride.com',
+    'http://portal.decagonpride.com', // Production fallback
   ];
   
   const origin = req.headers.origin;
