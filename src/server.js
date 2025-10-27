@@ -36,11 +36,11 @@ const io = new Server(server, {
   cors: {
     origin: [
       process.env.FRONTEND_URL || 'http://portal.decagonpride.com',
-      'https://portal.decagonpride.com',
       'http://localhost:3001',
       'http://127.0.0.1:3001',
       'http://localhost:8087',
       'http://127.0.0.1:8087',
+      'https://portal.decagonpride.com',
     ],
     methods: ['GET', 'POST'],
   },
@@ -64,7 +64,7 @@ app.use(helmet({
       scriptSrc: ['\'self\'', '\'unsafe-inline\'', '\'unsafe-eval\''],
       fontSrc: ['\'self\'', 'https://fonts.gstatic.com'],
       imgSrc: ['\'self\'', 'data:', 'https:'],
-      connectSrc: ['\'self\'', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:3001', 'http://127.0.0.1:3001'],
+      connectSrc: ['\'self\'', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:3001', 'https://portal.decagonpride.com'],
     },
   },
 }));
@@ -72,7 +72,7 @@ app.use(compression());
 app.use(morgan('combined', { stream: { write: (message) => logger.info(message.trim()) } }));
 app.use(cors({
   origin: [
-    process.env.FRONTEND_URL || 'http://members.decagonpride.com',
+    process.env.FRONTEND_URL || 'http://portal.decagonpride.com',
     'http://localhost:3000', // Allow Swagger UI to make requests
     'http://127.0.0.1:3000',
     'http://localhost:3001', // Frontend application port
@@ -80,11 +80,14 @@ app.use(cors({
     'http://localhost:8087', 
     'http://127.0.0.1:8087',
     'https://app.decagonpride.com', // Production domain
+    'https://portal.decagonpride.com', // Production domain
   ],
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
-  exposedHeaders: ['Content-Length', 'Content-Type'],
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+  exposedHeaders: ['Content-Length', 'Content-Type', 'Authorization'],
+  preflightContinue: false,
+  optionsSuccessStatus: 200,
 }));
 // app.use(limiter);
 // Conditionally apply rate limiting only in production
@@ -109,8 +112,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Serve static files for uploaded avatars with CORS headers
 app.use('/uploads', (req, res, next) => {
   const allowedOrigins = [
-    process.env.FRONTEND_URL || 'http://portal.decagonpride.com',
-    'http://portal.decagonpride.com', // Production fallback
+    process.env.FRONTEND_URL || 'http://members.decagonpride.com',
+    'http://members.decagonpride.com', // Production fallback
   ];
   
   const origin = req.headers.origin;
@@ -162,8 +165,18 @@ app.get('/', (req, res) => {
 // API Routes
 const API_PREFIX = process.env.API_PREFIX || '/api/v1';
 
-// Swagger API documentation
-app.use(`${API_PREFIX}/docs`, swaggerUi.serve);
+// Swagger API documentation with CORS middleware
+app.use(`${API_PREFIX}/docs`, (req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(200);
+  } else {
+    next();
+  }
+}, swaggerUi.serve);
+
 app.get(`${API_PREFIX}/docs`, swaggerUi.setup(specs, {
   customCss: '.swagger-ui .topbar { display: none }',
   customSiteTitle: 'Decasoft API Documentation',
@@ -172,8 +185,10 @@ app.get(`${API_PREFIX}/docs`, swaggerUi.setup(specs, {
   swaggerOptions: {
     tryItOutEnabled: true,
     requestInterceptor: (req) => {
-      // Ensure proper CORS headers for requests
-      req.headers['Access-Control-Allow-Origin'] = '*';
+      // Add proper headers for API requests
+      if (!req.headers['Content-Type']) {
+        req.headers['Content-Type'] = 'application/json';
+      }
       return req;
     },
     docExpansion: 'list',
@@ -184,8 +199,16 @@ app.get(`${API_PREFIX}/docs`, swaggerUi.setup(specs, {
       activate: true,
       theme: 'arta',
     },
+    url: `${process.env.API_BASE_URL || 'http://127.0.0.1:3000'}${API_PREFIX}/docs/swagger.json`,
   },
 }));
+
+// Swagger JSON endpoint
+app.get(`${API_PREFIX}/docs/swagger.json`, (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.send(specs);
+});
 
 // Base API route - provides API information
 app.get(API_PREFIX, (req, res) => {
@@ -208,6 +231,14 @@ app.get(API_PREFIX, (req, res) => {
     environment: process.env.NODE_ENV || 'development',
     timestamp: new Date().toISOString(),
   });
+});
+
+// Handle preflight requests for all API routes
+app.options(`${API_PREFIX}/*`, (req, res) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  res.sendStatus(200);
 });
 
 app.use(`${API_PREFIX}/auth`, authRoutes);

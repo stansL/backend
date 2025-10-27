@@ -1,8 +1,8 @@
 node_modules/
-.env
-.env.local
-.env.production
-.env.test
+# .env
+# .env.local
+# .env.production
+# .env.test
 logs/*.log
 dist/
 build/
