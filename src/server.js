@@ -31,6 +31,11 @@ const __dirname = path.dirname(__filename);
 dotenv.config();
 
 const app = express();
+
+// Trust proxy - required when behind a reverse proxy/load balancer
+// This allows express-rate-limit to correctly identify users by IP
+app.set('trust proxy', true);
+
 const server = createServer(app);
 const io = new Server(server, {
   cors: {
